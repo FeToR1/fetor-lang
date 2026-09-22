@@ -2,7 +2,15 @@ grammar FETOR;
 
 program: sourceItem* EOF;
 
-sourceItem: FUNCTION funcSignature (END FUNCTION)?;
+sourceItem: FUNCTION funcSignature functionBody?;
+
+functionBody: statement* END FUNCTION;
+
+statement: varStatement;
+
+varStatement: DIM identifierList AS typeRef;
+
+identifierList: IDENTIFIER (',' IDENTIFIER)*;
 
 funcSignature: IDENTIFIER '(' argList? ')' (AS typeRef)?;
 
@@ -38,11 +46,12 @@ DEC_LIT: [0-9]+;
 STRING_LIT: '"' ( '\\' . | ~["\\] )* '"';
 CHAR_LIT: '\'' ~['] '\'';
 
-IDENTIFIER: [a-zA-Z_][a-zA-Z_0-9]*;
-
 FUNCTION: 'function';
 END: 'end';
 AS: 'as';
+DIM: 'dim';
+
+IDENTIFIER: [a-zA-Z_][a-zA-Z_0-9]*;
 
 WS: [ \t\r\n]+ -> skip;
 
