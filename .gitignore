@@ -1,3 +1,4 @@
 .antlr
 .tools/
-lib/frontend/gen/
+lib/frontend/gen/*
+!lib/frontend/gen/.gitkeep
