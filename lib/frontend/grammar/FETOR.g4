@@ -6,11 +6,21 @@ sourceItem: FUNCTION funcSignature functionBody?;
 
 functionBody: statement* END FUNCTION;
 
-statement: varStatement;
+statement
+    : varStatement
+    | ifStatement
+    | whileStatement
+    ;
 
 varStatement: DIM identifierList AS typeRef;
 
 identifierList: IDENTIFIER (',' IDENTIFIER)*;
+
+ifStatement: IF expr THEN statement* (ELSE statement*)? END IF;
+
+whileStatement: WHILE expr statement* WEND;
+
+expr: IDENTIFIER | literal;
 
 funcSignature: IDENTIFIER '(' argList? ')' (AS typeRef)?;
 
@@ -46,10 +56,18 @@ DEC_LIT: [0-9]+;
 STRING_LIT: '"' ( '\\' . | ~["\\] )* '"';
 CHAR_LIT: '\'' ~['] '\'';
 
+literal: BOOL_LIT | HEX_LIT | BITS_LIT | DEC_LIT | STRING_LIT | CHAR_LIT;
+
+
 FUNCTION: 'function';
 END: 'end';
 AS: 'as';
 DIM: 'dim';
+IF: 'if';
+THEN: 'then';
+ELSE: 'else';
+WHILE: 'while';
+WEND: 'wend';
 
 IDENTIFIER: [a-zA-Z_][a-zA-Z_0-9]*;
 
