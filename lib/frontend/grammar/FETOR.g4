@@ -42,7 +42,10 @@ relationalExpr: shiftExpr ((LT | LE | GT | GE) shiftExpr)*;
 shiftExpr: additiveExpr ((SHIFT_LEFT | SHIFT_RIGHT) additiveExpr)*;
 additiveExpr: multiplicativeExpr ((PLUS | MINUS) multiplicativeExpr)*;
 multiplicativeExpr: unaryExpr ((MULT | DIV | FLOOR_DIV | MOD) unaryExpr)*;
-unaryExpr: (PLUS | MINUS | NOT | BIT_NOT)* primaryExpr;
+unaryExpr: (PLUS | MINUS | NOT | BIT_NOT)* postfixExpr;
+// both array and function call : a(0)
+postfixExpr: primaryExpr (LPAREN exprList? RPAREN)*;
+exprList: expr (',' expr)*;
 primaryExpr: IDENTIFIER | literal | LPAREN expr RPAREN;
 
 literal: BOOL_LIT | HEX_LIT | BITS_LIT | DEC_LIT | STRING_LIT | CHAR_LIT;
