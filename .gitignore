@@ -1,1 +1,3 @@
 .antlr
+.tools/
+lib/frontend/gen/
