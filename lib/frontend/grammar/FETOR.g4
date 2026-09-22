@@ -29,13 +29,20 @@ doStatement: DO statement* LOOP (WHILE | UNTIL) expr;
 breakStatement: BREAK;
 expressionStatement: expr ';';
 
-expr: comparisonExpr;
+expr: assignmentExpr;
 
-comparisonExpr: additiveExpr (comparisonOp additiveExpr)*;
-comparisonOp: EQ | NEQ | LT | LE | GT | GE;
+assignmentExpr: logicalOrExpr (ASSIGN logicalOrExpr)*;
+logicalOrExpr: logicalAndExpr (OR logicalAndExpr)*;
+logicalAndExpr: bitwiseOrExpr (AND bitwiseOrExpr)*;
+bitwiseOrExpr: bitwiseXorExpr (BIT_OR bitwiseXorExpr)*;
+bitwiseXorExpr: bitwiseAndExpr (BIT_XOR bitwiseAndExpr)*;
+bitwiseAndExpr: equalityExpr (BIT_AND equalityExpr)*;
+equalityExpr: relationalExpr ((EQ | NEQ) relationalExpr)*;
+relationalExpr: shiftExpr ((LT | LE | GT | GE) shiftExpr)*;
+shiftExpr: additiveExpr ((SHIFT_LEFT | SHIFT_RIGHT) additiveExpr)*;
 additiveExpr: multiplicativeExpr ((PLUS | MINUS) multiplicativeExpr)*;
 multiplicativeExpr: unaryExpr ((MULT | DIV | FLOOR_DIV | MOD) unaryExpr)*;
-unaryExpr: (PLUS | MINUS) unaryExpr | primaryExpr;
+unaryExpr: (PLUS | MINUS | NOT | BIT_NOT)* primaryExpr;
 primaryExpr: IDENTIFIER | literal | LPAREN expr RPAREN;
 
 literal: BOOL_LIT | HEX_LIT | BITS_LIT | DEC_LIT | STRING_LIT | CHAR_LIT;
@@ -48,7 +55,7 @@ typeRef
 
 builtinType: BOOL | BYTE | INT | UINT | LONG | ULONG | CHAR | STRING;
 
-//  tockens
+//  tokens
 
 FUNCTION: 'function';
 END: 'end';
@@ -89,12 +96,25 @@ MULT: '*';
 DIV: '/';
 FLOOR_DIV: '//';
 MOD: '%';
+
+ASSIGN: '=';
 EQ: '==';
 NEQ: '!=';
 LT: '<';
 LE: '<=';
 GT: '>';
 GE: '>=';
+
+SHIFT_LEFT: '<<';
+SHIFT_RIGHT: '>>';
+BIT_AND: '&';
+BIT_OR: '|';
+BIT_XOR: '^';
+BIT_NOT: '~';
+
+AND: 'and';
+OR: 'or';
+NOT: '!';
 
 IDENTIFIER: [a-zA-Z_][a-zA-Z_0-9]*;
 
