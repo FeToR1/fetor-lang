@@ -21,7 +21,7 @@ statement
     | expressionStatement
     ;
 
-varStatement: DIM identifierList AS typeRef;
+varStatement: DIM identifierList? AS typeRef;
 identifierList: IDENTIFIER (',' IDENTIFIER)*;
 ifStatement: IF expr THEN statement* (ELSE statement*)? END IF;
 whileStatement: WHILE expr statement* WEND;
