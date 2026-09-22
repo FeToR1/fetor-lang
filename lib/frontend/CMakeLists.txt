@@ -1,0 +1,32 @@
+set(FETOR_GEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/gen")
+set(FETOR_GEN_SOURCES
+    "${FETOR_GEN_DIR}/FETORLexer.cpp"
+    "${FETOR_GEN_DIR}/FETORParser.cpp"
+    "${FETOR_GEN_DIR}/FETORVisitor.cpp"
+    "${FETOR_GEN_DIR}/FETORBaseVisitor.cpp"
+)
+
+if(NOT EXISTS "${FETOR_GEN_DIR}/FETORParser.cpp")
+    message(FATAL_ERROR "Generated parser is missing. Run 'mingw32-make gen' (or 'make gen') first.")
+endif()
+
+include(FetchContent)
+
+# Keep this version in sync with ANTLR_VERSION in Makefile.
+set(ANTLR_BUILD_CPP_TESTS OFF CACHE BOOL "" FORCE)
+set(ANTLR_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ANTLR_BUILD_STATIC ON CACHE BOOL "" FORCE)
+set(WITH_DEMO OFF CACHE BOOL "" FORCE)
+set(ANTLR4_INSTALL OFF CACHE BOOL "" FORCE)
+
+FetchContent_Declare(antlr4
+    GIT_REPOSITORY https://github.com/antlr/antlr4.git
+    GIT_TAG 4.13.2
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR runtime/Cpp
+)
+FetchContent_MakeAvailable(antlr4)
+
+add_library(fetor_frontend STATIC ${FETOR_GEN_SOURCES})
+target_include_directories(fetor_frontend PUBLIC "${FETOR_GEN_DIR}")
+target_link_libraries(fetor_frontend PUBLIC antlr4_static)
