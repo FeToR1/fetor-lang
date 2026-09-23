@@ -1,0 +1,46 @@
+#include "fetor/parse.h"
+
+#include <exception>
+#include <utility>
+
+#include "FETORLexer.h"
+#include "FETORParser.h"
+#include "antlr4-runtime.h"
+#include "tree_builder.h"
+
+namespace fetor {
+namespace {
+
+class ErrorCollector : public antlr4::BaseErrorListener {
+   public:
+    std::vector<ParseError> errors;
+
+    void syntaxError(antlr4::Recognizer*, antlr4::Token*, std::size_t line,
+                     std::size_t column, const std::string& message,
+                     std::exception_ptr) override {
+        errors.push_back({line, column, message});
+    }
+};
+
+}  // namespace
+
+ParseResult parse(const std::string& source) {
+    antlr4::ANTLRInputStream input(source);
+    FETORLexer lexer(&input);
+    ErrorCollector listener;
+    lexer.removeErrorListeners();
+    lexer.addErrorListener(&listener);
+
+    antlr4::CommonTokenStream tokens(&lexer);
+    FETORParser parser(&tokens);
+    parser.removeErrorListeners();
+    parser.addErrorListener(&listener);
+    auto* parsed = parser.program();
+
+    ParseResult result;
+    result.errors = std::move(listener.errors);
+    result.tree = detail::buildTree(parsed, parser);
+    return result;
+}
+
+}  // namespace fetor

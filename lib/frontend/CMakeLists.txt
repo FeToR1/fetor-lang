@@ -2,8 +2,6 @@ set(FETOR_GEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/gen")
 set(FETOR_GEN_SOURCES
     "${FETOR_GEN_DIR}/FETORLexer.cpp"
     "${FETOR_GEN_DIR}/FETORParser.cpp"
-    "${FETOR_GEN_DIR}/FETORVisitor.cpp"
-    "${FETOR_GEN_DIR}/FETORBaseVisitor.cpp"
 )
 
 if(NOT EXISTS "${FETOR_GEN_DIR}/FETORParser.cpp")
@@ -27,6 +25,9 @@ FetchContent_Declare(antlr4
 )
 FetchContent_MakeAvailable(antlr4)
 
-add_library(fetor_frontend STATIC ${FETOR_GEN_SOURCES})
-target_include_directories(fetor_frontend PUBLIC "${FETOR_GEN_DIR}")
+add_library(fetor_frontend STATIC ${FETOR_GEN_SOURCES} src/parse.cpp src/tree_builder.cpp)
+target_include_directories(fetor_frontend
+    PUBLIC "${PROJECT_SOURCE_DIR}/include"
+    PRIVATE "${FETOR_GEN_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
 target_link_libraries(fetor_frontend PUBLIC antlr4_static)

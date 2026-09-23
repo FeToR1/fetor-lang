@@ -7,7 +7,7 @@ GEN_DIR := lib/frontend/gen
 .PHONY: gen
 
 gen: $(ANTLR_JAR)
-	java -jar "$(ANTLR_JAR)" -Dlanguage=Cpp -visitor -no-listener -Xexact-output-dir -o "$(GEN_DIR)" "$(GRAMMAR)"
+	java -jar "$(ANTLR_JAR)" -Dlanguage=Cpp -no-listener -Xexact-output-dir -o "$(GEN_DIR)" "$(GRAMMAR)"
 
 $(ANTLR_JAR):
 	curl --fail --location --create-dirs --output "$@" "$(ANTLR_URL)"
