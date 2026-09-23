@@ -1,0 +1,7 @@
+function declared(value as int) as bool
+
+function main(flag as bool, array as int(,)) as int
+    dim x, y as int
+    dim text as string
+    x = 0x10 + 0b11 + 12 + text;
+end function

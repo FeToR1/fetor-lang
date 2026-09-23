@@ -12,3 +12,14 @@
 - Идентификаторы: `[a-zA-Z_][a-zA-Z_0-9]*`.
 
 Операторы и их приоритеты заданы в `lib/frontend/grammar/FETOR.g4`.
+
+## Сборка и запуск
+
+```powershell
+mingw32-make gen
+cmake -S . -B build -G "MinGW Makefiles"
+cmake --build build -j 4
+./build/bin/fetor.exe examples/all.fed build/all.dot
+```
+
+`fetor::parse(строка)` возвращает дерево и список ошибок. Программа принимает входной `.fed` и выходной `.dot`; ошибки пишет в `stderr`.
