@@ -15,11 +15,13 @@
 
 ## Сборка и запуск
 
-```powershell
-mingw32-make gen
-cmake -S . -B build -G "MinGW Makefiles"
-cmake --build build -j 4
-./build/bin/fetor.exe examples/all.fed build/all.dot
+Нужны GNU Make, CMake, компилятор C++17, Java, curl и Git.
+
+```sh
+make
+./build/bin/fetor examples/all.fed build/all.dot
 ```
+
+Если GNU Make установлен под другим именем, замените `make` в команде. На Windows файл программы называется `fetor.exe`; генератор CMake с несколькими конфигурациями может поместить его в `build/bin/Release`.
 
 `fetor::parse(строка)` возвращает дерево и список ошибок. Программа принимает входной `.fed` и выходной `.dot`; ошибки пишет в `stderr`.

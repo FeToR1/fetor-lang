@@ -5,7 +5,7 @@ set(FETOR_GEN_SOURCES
 )
 
 if(NOT EXISTS "${FETOR_GEN_DIR}/FETORParser.cpp")
-    message(FATAL_ERROR "Generated parser is missing. Run 'mingw32-make gen' (or 'make gen') first.")
+    message(FATAL_ERROR "Generated parser is missing. Run 'make gen' before configuring CMake.")
 endif()
 
 include(FetchContent)
@@ -27,7 +27,7 @@ FetchContent_MakeAvailable(antlr4)
 
 add_library(fetor_frontend STATIC ${FETOR_GEN_SOURCES} src/parse.cpp src/tree_builder.cpp)
 target_include_directories(fetor_frontend
-    PUBLIC "${PROJECT_SOURCE_DIR}/include"
+    PUBLIC "${FETOR_PUBLIC_INCLUDE_DIR}"
     PRIVATE "${FETOR_GEN_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
 target_link_libraries(fetor_frontend PUBLIC antlr4_static)
