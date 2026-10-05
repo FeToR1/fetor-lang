@@ -38,6 +38,12 @@ make
 ./build/bin/fetor -o build/cfg examples/all.fed
 ```
 
+Примеры в `examples`: `main.fed` связывает вызовами остальные файлы, `branches.fed` показывает вложенные ветвления, `loops.fed` — все формы циклов и `break`, `helpers.fed` — массивы, внешние функции и рекурсию. Обработать эти четыре файла вместе:
+
+```sh
+./build/bin/fetor -o build/examples examples/main.fed examples/branches.fed examples/loops.fed examples/helpers.fed
+```
+
 
 `fetor::parse(строка)` возвращает AST и список ошибок с положением в исходном тексте. При ошибках дерево отсутствует.
 

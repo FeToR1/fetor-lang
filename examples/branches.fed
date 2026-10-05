@@ -1,0 +1,17 @@
+# Nested branches, then a statement shared by both outer branches.
+function choosePath(value as int)
+    dim result as int
+    result = 0;
+
+    if value > 0 and value < 100 then
+        if value % 2 == 0 then
+            result = value * 2;
+        else
+            result = value + 1;
+        end if
+    else
+        result = -value;
+    end if
+
+    emit(result);
+end function
