@@ -8,8 +8,15 @@ namespace {
 
 using Tree = std::unique_ptr<Node>;
 
-Tree makeNode(std::string kind, std::string value = {}) {
-    return std::make_unique<Node>(Node{std::move(kind), std::move(value), {}});
+SourceLocation locationOf(const antlr4::Token* token) {
+    if (!token) return {};
+    return {token->getLine(), token->getCharPositionInLine()};
+}
+
+Tree makeNode(std::string kind, SourceLocation location,
+              std::string value = {}) {
+    return std::make_unique<Node>(
+        Node{std::move(kind), std::move(value), {}, location});
 }
 
 bool isOperatorChain(std::size_t rule) {
@@ -46,9 +53,8 @@ Tree buildOperatorChain(antlr4::ParserRuleContext* context,
         if (result->kind == "operator" && result->value == op) {
             result->children.push_back(std::move(right));
         } else {
-            Tree parent = makeNode("operator", op);
-            parent->location = {token->getSymbol()->getLine(),
-                                token->getSymbol()->getCharPositionInLine()};
+            Tree parent =
+                makeNode("operator", locationOf(token->getSymbol()), op);
             parent->children.push_back(std::move(result));
             parent->children.push_back(std::move(right));
             result = std::move(parent);
@@ -61,10 +67,8 @@ Tree buildOperatorChain(antlr4::ParserRuleContext* context,
 
 Tree buildTree(antlr4::tree::ParseTree* tree, const FETORParser& parser) {
     if (auto* terminal = dynamic_cast<antlr4::tree::TerminalNode*>(tree)) {
-        Tree result = makeNode("token", terminal->getText());
-        result->location = {terminal->getSymbol()->getLine(),
-                            terminal->getSymbol()->getCharPositionInLine()};
-        return result;
+        return makeNode("token", locationOf(terminal->getSymbol()),
+                        terminal->getText());
     }
 
     auto* context = dynamic_cast<antlr4::ParserRuleContext*>(tree);
@@ -73,11 +77,8 @@ Tree buildTree(antlr4::tree::ParseTree* tree, const FETORParser& parser) {
         return buildOperatorChain(context, parser);
     }
 
-    Tree result = makeNode(parser.getRuleNames()[rule]);
-    if (context->getStart()) {
-        result->location = {context->getStart()->getLine(),
-                            context->getStart()->getCharPositionInLine()};
-    }
+    Tree result =
+        makeNode(parser.getRuleNames()[rule], locationOf(context->getStart()));
     for (auto* child : context->children) {
         if (auto* terminal = dynamic_cast<antlr4::tree::TerminalNode*>(child);
             terminal &&
