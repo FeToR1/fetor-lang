@@ -50,10 +50,12 @@ std::string functionText(const Function& function) {
         if (i) label += ", ";
         const auto& parameter = function.parameters[i];
         label += parameter.name;
-        if (parameter.type) label += " as " + typeText(*parameter.type);
+        if (parameter.type.has_value())
+            label += " as " + typeText(*parameter.type);
     }
     label += ')';
-    if (function.returnType) label += " as " + typeText(*function.returnType);
+    if (function.returnType.has_value())
+        label += " as " + typeText(*function.returnType);
     return label;
 }
 
@@ -95,7 +97,7 @@ class DotWriter : public Visitor {
         const auto id = node("if");
         edge(id, *branch.condition, "condition");
         edge(id, branch.thenBody, "then");
-        if (branch.elseBody) edge(id, *branch.elseBody, "else");
+        if (branch.elseBody.has_value()) edge(id, *branch.elseBody, "else");
     }
 
     void visit(const Loop& loop) override {

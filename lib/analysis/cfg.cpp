@@ -29,7 +29,7 @@ class CFGBuilder : public Visitor {
 
     void visit(const Block& block) override {
         for (const auto& statement : block.statements) {
-            if (!current_) break;
+            if (!current_.has_value()) break;
             statement->accept(*this);
         }
     }
@@ -45,7 +45,8 @@ class CFGBuilder : public Visitor {
     void visit(const If& branch) override {
         const auto thenBlock = addBlock();
         const auto afterBlock = addBlock();
-        const auto elseBlock = branch.elseBody ? addBlock() : afterBlock;
+        const auto elseBlock =
+            branch.elseBody.has_value() ? addBlock() : afterBlock;
         graph_.blocks[*current_].terminator =
             Branch{branch.condition.get(), thenBlock, elseBlock};
 
@@ -54,7 +55,7 @@ class CFGBuilder : public Visitor {
         bool hasContinuation = current_.has_value();
         jumpTo(afterBlock);
 
-        if (branch.elseBody) {
+        if (branch.elseBody.has_value()) {
             current_ = elseBlock;
             branch.elseBody->accept(*this);
             hasContinuation = hasContinuation || current_.has_value();
@@ -108,7 +109,8 @@ class CFGBuilder : public Visitor {
     }
 
     void jumpTo(BlockId target) {
-        if (current_) graph_.blocks[*current_].terminator = Jump{target};
+        if (current_.has_value())
+            graph_.blocks[*current_].terminator = Jump{target};
     }
 
     void error(const Node& node, const std::string& message) {
