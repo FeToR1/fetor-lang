@@ -3,6 +3,8 @@
 #include <ostream>
 #include <string>
 
+#include "fetor/cfg.h"
+
 namespace fetor {
 namespace {
 
@@ -42,9 +44,28 @@ std::string typeText(const Type& type) {
     return result;
 }
 
+std::string functionText(const Function& function) {
+    std::string label = "function: " + function.name + '(';
+    for (std::size_t i = 0; i < function.parameters.size(); ++i) {
+        if (i) label += ", ";
+        const auto& parameter = function.parameters[i];
+        label += parameter.name;
+        if (parameter.type) label += " as " + typeText(*parameter.type);
+    }
+    label += ')';
+    if (function.returnType) label += " as " + typeText(*function.returnType);
+    return label;
+}
+
 class DotWriter : public Visitor {
    public:
     explicit DotWriter(std::ostream& output) : output_(output) {}
+
+    std::size_t write(const Node& tree) {
+        const auto id = nextId_;
+        tree.accept(*this);
+        return id;
+    }
 
     void visit(const Program& program) override {
         const auto id = node("program");
@@ -52,17 +73,7 @@ class DotWriter : public Visitor {
     }
 
     void visit(const Function& function) override {
-        std::string label = "function: " + function.name + '(';
-        for (std::size_t i = 0; i < function.parameters.size(); ++i) {
-            if (i) label += ", ";
-            const auto& parameter = function.parameters[i];
-            label += parameter.name;
-            if (parameter.type) label += " as " + typeText(*parameter.type);
-        }
-        label += ')';
-        if (function.returnType)
-            label += " as " + typeText(*function.returnType);
-        const auto id = node(label);
+        const auto id = node(functionText(function));
         if (function.body) edge(id, *function.body, "body");
     }
 
@@ -148,6 +159,50 @@ void writeDot(const Node& tree, std::ostream& output) {
     output << "digraph FETOR {\n";
     DotWriter writer(output);
     tree.accept(writer);
+    output << "}\n";
+}
+
+void writeDot(const FunctionCFG& graph, std::ostream& output) {
+    output << "digraph FETOR_CFG {\n"
+           << "  graph [label=\""
+           << escapeDot(graph.sourceName + "\n" + functionText(*graph.function))
+           << "\", labelloc=t];\n"
+           << "  entry [shape=point];\n"
+           << "  exit [shape=doublecircle, label=\"exit\"];\n"
+           << "  entry -> b" << graph.entry << " [penwidth=2];\n";
+    DotWriter writer(output);
+    for (BlockId id = 0; id < graph.blocks.size(); ++id) {
+        const auto& block = graph.blocks[id];
+        output << "  subgraph cluster_b" << id << " {\n"
+               << "    label=\"\";\n"
+               << "    b" << id << " [shape=box, label=\"B" << id << "\"];\n";
+        auto operation = [&](const Node& tree, const std::string& role) {
+            const auto root = writer.write(tree);
+            output << "    b" << id << " -> n" << root
+                   << " [style=dashed, arrowhead=none, label=\"" << role
+                   << "\"];\n";
+        };
+        for (std::size_t i = 0; i < block.operations.size(); ++i)
+            operation(*block.operations[i], "op " + std::to_string(i + 1));
+        if (const auto* branch = std::get_if<Branch>(&block.terminator))
+            operation(*branch->condition, "condition");
+        output << "  }\n";
+
+        auto transition = [&](const std::string& target,
+                              const char* label = "") {
+            output << "  b" << id << " -> " << target
+                   << " [penwidth=2, label=\"" << label << "\"];\n";
+        };
+        if (const auto* jump = std::get_if<Jump>(&block.terminator)) {
+            transition("b" + std::to_string(jump->target));
+        } else if (const auto* branch =
+                       std::get_if<Branch>(&block.terminator)) {
+            transition("b" + std::to_string(branch->trueTarget), "true");
+            transition("b" + std::to_string(branch->falseTarget), "false");
+        } else {
+            transition("exit");
+        }
+    }
     output << "}\n";
 }
 
