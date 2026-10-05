@@ -86,7 +86,8 @@ void printErrors(const std::vector<fetor::AnalysisError>& errors) {
                   << error.location.column + 1 << ": " << error.message << '\n';
 }
 
-void writeGraph(const fetor::FunctionCFG& graph, const fs::path& path) {
+template <typename Graph>
+void writeGraph(const Graph& graph, const fs::path& path) {
     std::ofstream output(path);
     if (!output)
         throw std::runtime_error("Cannot open output file: " + path.string());
@@ -96,11 +97,21 @@ void writeGraph(const fetor::FunctionCFG& graph, const fs::path& path) {
         throw std::runtime_error("Cannot write output file: " + path.string());
 }
 
-bool writeGraphs(const std::vector<fetor::FunctionCFG>& graphs,
+fs::path callGraphPath(const fetor::AnalysisResult& analysis,
+                       const fs::path& outputDirectory) {
+    if (!outputDirectory.empty()) return outputDirectory / "calls.dot";
+    for (const auto& file : analysis.files)
+        for (const auto& function : file.tree->functions)
+            if (function->name == "main" && function->body)
+                return fs::path(file.name).parent_path() / "calls.dot";
+    return fs::path(analysis.files.front().name).parent_path() / "calls.dot";
+}
+
+bool writeGraphs(const fetor::AnalysisResult& analysis,
                  const fs::path& outputDirectory) {
     bool success = true;
     std::set<fs::path> outputs;
-    for (const auto& graph : graphs) {
+    for (const auto& graph : analysis.functions) {
         try {
             const fs::path source = graph.sourceName;
             const auto directory = outputDirectory.empty()
@@ -112,6 +123,15 @@ bool writeGraphs(const std::vector<fetor::FunctionCFG>& graphs,
                 throw std::runtime_error("Output name collision: " +
                                          path.string());
             writeGraph(graph, path);
+        } catch (const std::exception& error) {
+            std::cerr << error.what() << '\n';
+            success = false;
+        }
+    }
+    if (!analysis.files.empty()) {
+        try {
+            writeGraph(analysis.callGraph,
+                       callGraphPath(analysis, outputDirectory));
         } catch (const std::exception& error) {
             std::cerr << error.what() << '\n';
             success = false;
@@ -140,8 +160,7 @@ int main(int argc, char* argv[]) {
         auto input = readFiles(options.inputs);
         auto analysis = fetor::analyze(std::move(input.files));
         printErrors(analysis.errors);
-        const bool written =
-            writeGraphs(analysis.functions, options.outputDirectory);
+        const bool written = writeGraphs(analysis, options.outputDirectory);
         return input.success && analysis.errors.empty() && written ? 0 : 1;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

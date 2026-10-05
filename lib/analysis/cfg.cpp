@@ -132,6 +132,7 @@ AnalysisResult analyze(std::vector<SourceFile> files) {
         CFGBuilder builder(result, file.name);
         file.tree->accept(builder);
     }
+    result.callGraph = buildCallGraph(result);
     return result;
 }
 

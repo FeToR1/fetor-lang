@@ -208,4 +208,14 @@ void writeDot(const FunctionCFG& graph, std::ostream& output) {
     output << "}\n";
 }
 
+void writeDot(const CallGraph& graph, std::ostream& output) {
+    output << "digraph FETOR_CALLS {\n";
+    for (const auto& name : graph.functions)
+        output << "  \"" << escapeDot(name) << "\";\n";
+    for (const auto& [caller, callee] : graph.edges)
+        output << "  \"" << escapeDot(caller) << "\" -> \"" << escapeDot(callee)
+               << "\";\n";
+    output << "}\n";
+}
+
 }  // namespace fetor
