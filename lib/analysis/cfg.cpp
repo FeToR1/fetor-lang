@@ -1,5 +1,6 @@
 #include "fetor/cfg.h"
 
+#include <optional>
 #include <utility>
 
 namespace fetor {
@@ -27,53 +28,87 @@ class CFGBuilder : public Visitor {
     }
 
     void visit(const Block& block) override {
-        for (const auto& statement : block.statements) statement->accept(*this);
+        for (const auto& statement : block.statements) {
+            if (!current_) break;
+            statement->accept(*this);
+        }
     }
 
     void visit(const Declaration& declaration) override {
-        graph_.blocks[current_].operations.push_back(&declaration);
+        graph_.blocks[*current_].operations.push_back(&declaration);
     }
 
     void visit(const Expression& expression) override {
-        graph_.blocks[current_].operations.push_back(&expression);
+        graph_.blocks[*current_].operations.push_back(&expression);
     }
 
     void visit(const If& branch) override {
         const auto thenBlock = addBlock();
         const auto afterBlock = addBlock();
         const auto elseBlock = branch.elseBody ? addBlock() : afterBlock;
-        graph_.blocks[current_].terminator =
+        graph_.blocks[*current_].terminator =
             Branch{branch.condition.get(), thenBlock, elseBlock};
 
         current_ = thenBlock;
         branch.thenBody.accept(*this);
-        graph_.blocks[current_].terminator = Jump{afterBlock};
+        bool hasContinuation = current_.has_value();
+        jumpTo(afterBlock);
 
         if (branch.elseBody) {
             current_ = elseBlock;
             branch.elseBody->accept(*this);
-            graph_.blocks[current_].terminator = Jump{afterBlock};
+            hasContinuation = hasContinuation || current_.has_value();
+            jumpTo(afterBlock);
+        } else {
+            hasContinuation = true;
         }
         current_ = afterBlock;
+        if (!hasContinuation) current_.reset();
     }
 
     void visit(const Loop& loop) override {
-        error(loop, "CFG construction for loops is not implemented yet");
+        const auto conditionBlock = addBlock();
+        const auto bodyBlock = addBlock();
+        const auto afterBlock = addBlock();
+        jumpTo(loop.kind == LoopKind::While ? conditionBlock : bodyBlock);
+
+        breakTargets_.push_back(afterBlock);
+        current_ = bodyBlock;
+        loop.body.accept(*this);
+        jumpTo(conditionBlock);
+        breakTargets_.pop_back();
+
+        const bool until = loop.kind == LoopKind::DoUntil;
+        graph_.blocks[conditionBlock].terminator =
+            Branch{loop.condition.get(), until ? afterBlock : bodyBlock,
+                   until ? bodyBlock : afterBlock};
+        current_ = afterBlock;
     }
 
     void visit(const Break& statement) override {
-        error(statement, "CFG construction for break is not implemented yet");
+        if (breakTargets_.empty()) {
+            error(statement, "break outside loop");
+            return;
+        }
+        jumpTo(breakTargets_.back());
+        current_.reset();
     }
 
    private:
     AnalysisResult& result_;
     const std::string& sourceName_;
     FunctionCFG graph_;
-    BlockId current_ = 0;
+    // No value means no fallthrough after break.
+    std::optional<BlockId> current_;
+    std::vector<BlockId> breakTargets_;
 
     BlockId addBlock() {
         graph_.blocks.emplace_back();
         return graph_.blocks.size() - 1;
+    }
+
+    void jumpTo(BlockId target) {
+        if (current_) graph_.blocks[*current_].terminator = Jump{target};
     }
 
     void error(const Node& node, const std::string& message) {
