@@ -1,13 +1,10 @@
-# Entry point: calls functions defined in the other example files.
-function main(data as int(), matrix as int(,))
-    dim limit as int
-    limit = 0x10 + 0b11 + 2;
+function main()
+    dim data as int()
+    data(0) = 1;
 
-    choosePath(limit);
-    whileCount(limit);
-    doWhileCount(limit);
-    doUntilCount(limit);
-    nestedLoops(3);
-    visitArray(data, matrix);
-    countdown(3);
+    choosePath(1);
+    whileCount();
+    doWhileCount();
+    doUntilCount();
+    increment(data);
 end function

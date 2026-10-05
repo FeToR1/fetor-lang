@@ -1,50 +1,23 @@
-# Condition before the body; break exits this loop.
-function whileCount(limit as int)
+function whileCount()
     dim i as int
     i = 0;
-    while i < limit
-        if i == 3 then
-            break
-        end if
-        emit(i);
+    while i < 3
         i = i + 1;
     wend
-    emit(i);
 end function
 
-# Condition after the body: continue while it is true.
-function doWhileCount(limit as int)
+function doWhileCount()
     dim i as int
     i = 0;
     do
-        emit(i);
         i = i + 1;
-    loop while i < limit
+    loop while i < 3
 end function
 
-# Condition after the body: stop when it becomes true.
-function doUntilCount(limit as int)
+function doUntilCount()
     dim i as int
     i = 0;
     do
-        emit(i);
         i = i + 1;
-    loop until i >= limit
-end function
-
-# break exits the inner loop; the outer loop continues.
-function nestedLoops(limit as int)
-    dim row, column as int
-    row = 0;
-    while row < limit
-        column = 0;
-        while column < limit
-            if column == 2 then
-                break
-            end if
-            emit(row * 10 + column);
-            column = column + 1;
-        wend
-        row = row + 1;
-    wend
+    loop until i == 3
 end function
