@@ -55,6 +55,37 @@ fetor::ParseResult readFile(const fs::path& path) {
     return fetor::parse(buffer.str());
 }
 
+struct ParsedFiles {
+    std::vector<fetor::SourceFile> files;
+    bool success = true;
+};
+
+ParsedFiles readFiles(const std::vector<fs::path>& paths) {
+    ParsedFiles result;
+    for (const auto& path : paths) {
+        try {
+            auto parsed = readFile(path);
+            for (const auto& error : parsed.errors)
+                std::cerr << path.string() << ':' << error.line << ':'
+                          << error.column + 1 << ": " << error.message << '\n';
+            if (parsed.tree)
+                result.files.push_back({path.string(), std::move(parsed.tree)});
+            else
+                result.success = false;
+        } catch (const std::exception& error) {
+            std::cerr << error.what() << '\n';
+            result.success = false;
+        }
+    }
+    return result;
+}
+
+void printErrors(const std::vector<fetor::AnalysisError>& errors) {
+    for (const auto& error : errors)
+        std::cerr << error.sourceName << ':' << error.location.line << ':'
+                  << error.location.column + 1 << ": " << error.message << '\n';
+}
+
 void writeGraph(const fetor::FunctionCFG& graph, const fs::path& path) {
     std::ofstream output(path);
     if (!output)
@@ -63,6 +94,30 @@ void writeGraph(const fetor::FunctionCFG& graph, const fs::path& path) {
     output.close();
     if (!output)
         throw std::runtime_error("Cannot write output file: " + path.string());
+}
+
+bool writeGraphs(const std::vector<fetor::FunctionCFG>& graphs,
+                 const fs::path& outputDirectory) {
+    bool success = true;
+    std::set<fs::path> outputs;
+    for (const auto& graph : graphs) {
+        try {
+            const fs::path source = graph.sourceName;
+            const auto directory = outputDirectory.empty()
+                                       ? source.parent_path()
+                                       : outputDirectory;
+            const auto path = directory / (source.filename().string() + "." +
+                                           graph.function->name + ".dot");
+            if (!outputs.insert(fs::absolute(path).lexically_normal()).second)
+                throw std::runtime_error("Output name collision: " +
+                                         path.string());
+            writeGraph(graph, path);
+        } catch (const std::exception& error) {
+            std::cerr << error.what() << '\n';
+            success = false;
+        }
+    }
+    return success;
 }
 
 }  // namespace
@@ -82,53 +137,12 @@ int main(int argc, char* argv[]) {
         if (!options.outputDirectory.empty())
             fs::create_directories(options.outputDirectory);
 
-        bool failed = false;
-        std::vector<fetor::SourceFile> files;
-        for (const auto& path : options.inputs) {
-            try {
-                auto parsed = readFile(path);
-                for (const auto& error : parsed.errors)
-                    std::cerr << path.string() << ':' << error.line << ':'
-                              << error.column + 1 << ": " << error.message
-                              << '\n';
-                if (parsed.tree)
-                    files.push_back({path.string(), std::move(parsed.tree)});
-                else
-                    failed = true;
-            } catch (const std::exception& error) {
-                std::cerr << error.what() << '\n';
-                failed = true;
-            }
-        }
-
-        auto analysis = fetor::analyze(std::move(files));
-        for (const auto& error : analysis.errors)
-            std::cerr << error.sourceName << ':' << error.location.line << ':'
-                      << error.location.column + 1 << ": " << error.message
-                      << '\n';
-        failed = failed || !analysis.errors.empty();
-
-        std::set<fs::path> outputs;
-        for (const auto& graph : analysis.functions) {
-            try {
-                const fs::path source = graph.sourceName;
-                const auto directory = options.outputDirectory.empty()
-                                           ? source.parent_path()
-                                           : options.outputDirectory;
-                const auto path =
-                    directory / (source.filename().string() + "." +
-                                 graph.function->name + ".dot");
-                if (!outputs.insert(fs::absolute(path).lexically_normal())
-                         .second)
-                    throw std::runtime_error("Output name collision: " +
-                                             path.string());
-                writeGraph(graph, path);
-            } catch (const std::exception& error) {
-                std::cerr << error.what() << '\n';
-                failed = true;
-            }
-        }
-        return failed ? 1 : 0;
+        auto input = readFiles(options.inputs);
+        auto analysis = fetor::analyze(std::move(input.files));
+        printErrors(analysis.errors);
+        const bool written =
+            writeGraphs(analysis.functions, options.outputDirectory);
+        return input.success && analysis.errors.empty() && written ? 0 : 1;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
