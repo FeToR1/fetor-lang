@@ -40,11 +40,15 @@ Tree buildOperatorChain(antlr4::ParserRuleContext* context,
     Tree result = buildTree(context->children.front(), parser);
     for (std::size_t index = 1; index < context->children.size(); index += 2) {
         const std::string op = context->children[index]->getText();
+        auto* token =
+            dynamic_cast<antlr4::tree::TerminalNode*>(context->children[index]);
         Tree right = buildTree(context->children[index + 1], parser);
         if (result->kind == "operator" && result->value == op) {
             result->children.push_back(std::move(right));
         } else {
             Tree parent = makeNode("operator", op);
+            parent->location = {token->getSymbol()->getLine(),
+                                token->getSymbol()->getCharPositionInLine()};
             parent->children.push_back(std::move(result));
             parent->children.push_back(std::move(right));
             result = std::move(parent);
@@ -57,7 +61,10 @@ Tree buildOperatorChain(antlr4::ParserRuleContext* context,
 
 Tree buildTree(antlr4::tree::ParseTree* tree, const FETORParser& parser) {
     if (auto* terminal = dynamic_cast<antlr4::tree::TerminalNode*>(tree)) {
-        return makeNode("token", terminal->getText());
+        Tree result = makeNode("token", terminal->getText());
+        result->location = {terminal->getSymbol()->getLine(),
+                            terminal->getSymbol()->getCharPositionInLine()};
+        return result;
     }
 
     auto* context = dynamic_cast<antlr4::ParserRuleContext*>(tree);
@@ -67,6 +74,10 @@ Tree buildTree(antlr4::tree::ParseTree* tree, const FETORParser& parser) {
     }
 
     Tree result = makeNode(parser.getRuleNames()[rule]);
+    if (context->getStart()) {
+        result->location = {context->getStart()->getLine(),
+                            context->getStart()->getCharPositionInLine()};
+    }
     for (auto* child : context->children) {
         if (auto* terminal = dynamic_cast<antlr4::tree::TerminalNode*>(child);
             terminal &&
