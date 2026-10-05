@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -14,10 +15,12 @@ struct SourceLocation {
 };
 
 struct Node {
-    std::string kind;
+    std::string kind;  // DOT label: ANTLR rule name, "token" or "operator".
     std::string value;
     std::vector<std::unique_ptr<Node>> children;
     SourceLocation location;  // First token of the construct, or its operator.
+    // ANTLR getRuleIndex(); tokens and synthetic operators have no rule.
+    std::optional<std::size_t> ruleIndex;
 };
 
 }  // namespace fetor

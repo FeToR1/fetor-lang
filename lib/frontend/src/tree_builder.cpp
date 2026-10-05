@@ -13,10 +13,10 @@ SourceLocation locationOf(const antlr4::Token* token) {
     return {token->getLine(), token->getCharPositionInLine()};
 }
 
-Tree makeNode(std::string kind, SourceLocation location,
-              std::string value = {}) {
+Tree makeNode(std::string kind, SourceLocation location, std::string value = {},
+              std::optional<std::size_t> ruleIndex = {}) {
     return std::make_unique<Node>(
-        Node{std::move(kind), std::move(value), {}, location});
+        Node{std::move(kind), std::move(value), {}, location, ruleIndex});
 }
 
 bool isOperatorChain(std::size_t rule) {
@@ -77,8 +77,8 @@ Tree buildTree(antlr4::tree::ParseTree* tree, const FETORParser& parser) {
         return buildOperatorChain(context, parser);
     }
 
-    Tree result =
-        makeNode(parser.getRuleNames()[rule], locationOf(context->getStart()));
+    Tree result = makeNode(parser.getRuleNames()[rule],
+                           locationOf(context->getStart()), {}, rule);
     for (auto* child : context->children) {
         if (auto* terminal = dynamic_cast<antlr4::tree::TerminalNode*>(child);
             terminal &&
