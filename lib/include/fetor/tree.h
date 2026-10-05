@@ -4,23 +4,117 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fetor {
 
 struct SourceLocation {
-    // ANTLR numbers lines from 1 and columns from 0; line 0 means unknown.
+    // Lines start at 1, columns at 0; line 0 means unknown.
     std::size_t line = 0;
     std::size_t column = 0;
 };
 
+struct Program;
+struct Function;
+struct Block;
+struct Declaration;
+struct If;
+struct Loop;
+struct Break;
+struct Expression;
+
+struct Visitor {
+    virtual ~Visitor() = default;
+    virtual void visit(const Program&) = 0;
+    virtual void visit(const Function&) = 0;
+    virtual void visit(const Block&) = 0;
+    virtual void visit(const Declaration&) = 0;
+    virtual void visit(const If&) = 0;
+    virtual void visit(const Loop&) = 0;
+    virtual void visit(const Break&) = 0;
+    virtual void visit(const Expression&) = 0;
+};
+
 struct Node {
-    std::string kind;  // DOT label: ANTLR rule name, "token" or "operator".
+    explicit Node(SourceLocation location = {}) : location(location) {}
+    virtual ~Node() = default;
+    virtual void accept(Visitor&) const = 0;
+    SourceLocation location;
+};
+
+// This one implementation of accept() serves all concrete node types.
+template <typename T>
+struct Visitable : Node {
+    using Node::Node;
+    void accept(Visitor& visitor) const override {
+        visitor.visit(static_cast<const T&>(*this));
+    }
+};
+
+struct Type {
+    std::string name;
+    std::vector<std::size_t> ranks;  // int()(,) has ranks {1, 2}.
+};
+
+struct Parameter {
+    std::string name;
+    std::optional<Type> type;
+    SourceLocation location;
+};
+
+struct Block : Visitable<Block> {
+    using Visitable::Visitable;
+    std::vector<std::unique_ptr<Node>> statements;
+};
+
+enum class ExpressionKind { Name, Literal, Unary, Binary, CallOrIndex };
+
+struct Expression : Visitable<Expression> {
+    Expression(ExpressionKind kind, std::string value, SourceLocation location)
+        : Visitable(location), kind(kind), value(std::move(value)) {}
+    ExpressionKind kind;
     std::string value;
-    std::vector<std::unique_ptr<Node>> children;
-    SourceLocation location;  // First token of the construct, or its operator.
-    // ANTLR getRuleIndex(); tokens and synthetic operators have no rule.
-    std::optional<std::size_t> ruleIndex;
+    std::vector<std::unique_ptr<Expression>> operands;
+};
+
+struct Declaration : Visitable<Declaration> {
+    using Visitable::Visitable;
+    std::vector<std::string> names;
+    Type type;
+};
+
+struct If : Visitable<If> {
+    using Visitable::Visitable;
+    std::unique_ptr<Expression> condition;
+    Block thenBody;
+    std::optional<Block> elseBody;
+};
+
+enum class LoopKind { While, DoWhile, DoUntil };
+
+struct Loop : Visitable<Loop> {
+    using Visitable::Visitable;
+    LoopKind kind = LoopKind::While;
+    std::unique_ptr<Expression> condition;
+    Block body;
+};
+
+struct Break : Visitable<Break> {
+    using Visitable::Visitable;
+};
+
+struct Function : Visitable<Function> {
+    using Visitable::Visitable;
+    std::string name;
+    std::vector<Parameter> parameters;
+    std::optional<Type> returnType;
+    std::unique_ptr<Block> body;  // nullptr means a declaration without a body.
+};
+
+struct Program : Visitable<Program> {
+    using Visitable::Visitable;
+    std::vector<std::unique_ptr<Function>> functions;
 };
 
 }  // namespace fetor

@@ -1,92 +1,177 @@
 #include "tree_builder.h"
 
-#include <string>
+#include <algorithm>
 #include <utility>
 
 namespace fetor::detail {
 namespace {
-
-using Tree = std::unique_ptr<Node>;
+using Parser = FETORParser;
+using Context = antlr4::ParserRuleContext;
+using ExprPtr = std::unique_ptr<Expression>;
 
 SourceLocation locationOf(const antlr4::Token* token) {
-    if (!token) return {};
-    return {token->getLine(), token->getCharPositionInLine()};
+    return token ? SourceLocation{token->getLine(),
+                                  token->getCharPositionInLine()}
+                 : SourceLocation{};
 }
 
-Tree makeNode(std::string kind, SourceLocation location, std::string value = {},
-              std::optional<std::size_t> ruleIndex = {}) {
-    return std::make_unique<Node>(
-        Node{std::move(kind), std::move(value), {}, location, ruleIndex});
+template <typename T>
+std::unique_ptr<T> makeNode(Context* context) {
+    return std::make_unique<T>(locationOf(context->getStart()));
 }
 
-bool isOperatorChain(std::size_t rule) {
-    return rule >= FETORParser::RuleAssignmentExpr &&
-           rule <= FETORParser::RuleMultiplicativeExpr;
+ExprPtr makeExpression(ExpressionKind kind, antlr4::Token* token,
+                       std::string value = {}) {
+    return std::make_unique<Expression>(kind, std::move(value),
+                                        locationOf(token));
 }
 
-bool hasCompleteChain(antlr4::ParserRuleContext* context) {
-    if (context->children.empty() || context->children.size() % 2 == 0) {
-        return false;
+Type buildType(Parser::TypeRefContext* context) {
+    Type result;
+    while (auto* array = dynamic_cast<Parser::ArrayTypeContext*>(context)) {
+        std::size_t rank = 1;
+        for (auto* child : array->children)
+            if (child->getText() == ",") ++rank;
+        result.ranks.push_back(rank);
+        context = array->typeRef();
     }
-    for (std::size_t index = 0; index < context->children.size(); ++index) {
-        if (index % 2 == 0) {
-            if (!dynamic_cast<antlr4::ParserRuleContext*>(
-                    context->children[index])) {
-                return false;
-            }
-        } else if (!dynamic_cast<antlr4::tree::TerminalNode*>(
-                       context->children[index])) {
-            return false;
+    result.name = context->getText();
+    std::reverse(result.ranks.begin(), result.ranks.end());
+    return result;
+}
+
+std::optional<Type> optionalType(Parser::TypeRefContext* context) {
+    return context ? std::optional<Type>(buildType(context)) : std::nullopt;
+}
+
+ExprPtr buildExpression(Context* context) {
+    if (auto* primary = dynamic_cast<Parser::PrimaryExprContext*>(context)) {
+        if (primary->expr()) return buildExpression(primary->expr());
+        return makeExpression(primary->IDENTIFIER() ? ExpressionKind::Name
+                                                    : ExpressionKind::Literal,
+                              primary->getStart(), primary->getText());
+    }
+    if (auto* unary = dynamic_cast<Parser::UnaryExprContext*>(context);
+        unary && unary->unaryExpr()) {
+        auto result = makeExpression(ExpressionKind::Unary, unary->getStart(),
+                                     unary->getStart()->getText());
+        result->operands.push_back(buildExpression(unary->unaryExpr()));
+        return result;
+    }
+    if (auto* call = dynamic_cast<Parser::PostfixExprContext*>(context);
+        call && call->postfixExpr()) {
+        auto result =
+            makeExpression(ExpressionKind::CallOrIndex, call->getStart());
+        result->operands.push_back(buildExpression(call->postfixExpr()));
+        if (call->exprList()) {
+            for (auto* argument : call->exprList()->expr())
+                result->operands.push_back(buildExpression(argument));
         }
+        return result;
     }
-    return true;
-}
 
-Tree buildOperatorChain(antlr4::ParserRuleContext* context,
-                        const FETORParser& parser) {
-    Tree result = buildTree(context->children.front(), parser);
+    // All precedence levels have the same shape: operand (operator operand)*.
+    auto result =
+        buildExpression(static_cast<Context*>(context->children.front()));
     for (std::size_t index = 1; index < context->children.size(); index += 2) {
-        const std::string op = context->children[index]->getText();
         auto* token =
-            dynamic_cast<antlr4::tree::TerminalNode*>(context->children[index]);
-        Tree right = buildTree(context->children[index + 1], parser);
-        if (result->kind == "operator" && result->value == op) {
-            result->children.push_back(std::move(right));
+            static_cast<antlr4::tree::TerminalNode*>(context->children[index])
+                ->getSymbol();
+        auto right = buildExpression(
+            static_cast<Context*>(context->children[index + 1]));
+        if (result->kind == ExpressionKind::Binary &&
+            result->value == token->getText()) {
+            result->operands.push_back(std::move(right));
         } else {
-            Tree parent =
-                makeNode("operator", locationOf(token->getSymbol()), op);
-            parent->children.push_back(std::move(result));
-            parent->children.push_back(std::move(right));
-            result = std::move(parent);
+            auto operation =
+                makeExpression(ExpressionKind::Binary, token, token->getText());
+            operation->operands.push_back(std::move(result));
+            operation->operands.push_back(std::move(right));
+            result = std::move(operation);
         }
+    }
+    return result;
+}
+
+std::unique_ptr<Node> buildStatement(Parser::StatementContext* context);
+
+Block buildBlock(const std::vector<Parser::StatementContext*>& statements,
+                 antlr4::Token* start) {
+    Block result(locationOf(start));
+    for (auto* statement : statements)
+        result.statements.push_back(buildStatement(statement));
+    return result;
+}
+
+std::unique_ptr<Node> buildStatement(Parser::StatementContext* context) {
+    if (auto* expression = context->expressionStatement())
+        return buildExpression(expression->expr());
+    if (auto* declaration = context->varStatement()) {
+        auto result = makeNode<Declaration>(declaration);
+        result->type = buildType(declaration->typeRef());
+        if (declaration->identifierList()) {
+            for (auto* identifier : declaration->identifierList()->IDENTIFIER())
+                result->names.push_back(identifier->getText());
+        }
+        return result;
+    }
+    if (auto* branch = context->ifStatement()) {
+        auto result = makeNode<If>(branch);
+        result->condition = buildExpression(branch->expr());
+        result->thenBody = Block(locationOf(branch->THEN()->getSymbol()));
+        if (branch->ELSE())
+            result->elseBody.emplace(locationOf(branch->ELSE()->getSymbol()));
+        for (auto* statement : branch->statement()) {
+            const bool inElse =
+                branch->ELSE() &&
+                statement->getStart()->getTokenIndex() >
+                    branch->ELSE()->getSymbol()->getTokenIndex();
+            auto& body = inElse ? *result->elseBody : result->thenBody;
+            body.statements.push_back(buildStatement(statement));
+        }
+        return result;
+    }
+    if (auto* loop = context->whileStatement()) {
+        auto result = makeNode<Loop>(loop);
+        result->condition = buildExpression(loop->expr());
+        result->body = buildBlock(loop->statement(), loop->getStart());
+        return result;
+    }
+    if (auto* loop = context->doStatement()) {
+        auto result = makeNode<Loop>(loop);
+        result->kind = loop->UNTIL() ? LoopKind::DoUntil : LoopKind::DoWhile;
+        result->condition = buildExpression(loop->expr());
+        result->body = buildBlock(loop->statement(), loop->getStart());
+        return result;
+    }
+    return makeNode<Break>(context->breakStatement());
+}
+
+std::unique_ptr<Function> buildFunction(Parser::SourceItemContext* context) {
+    auto result = makeNode<Function>(context);
+    auto* signature = context->funcSignature();
+    result->name = signature->IDENTIFIER()->getText();
+    result->returnType = optionalType(signature->typeRef());
+    if (signature->argList()) {
+        for (auto* parameter : signature->argList()->argDef()) {
+            result->parameters.push_back({parameter->IDENTIFIER()->getText(),
+                                          optionalType(parameter->typeRef()),
+                                          locationOf(parameter->getStart())});
+        }
+    }
+    if (auto* body = context->functionBody()) {
+        result->body = std::make_unique<Block>(
+            buildBlock(body->statement(), body->getStart()));
     }
     return result;
 }
 
 }  // namespace
 
-Tree buildTree(antlr4::tree::ParseTree* tree, const FETORParser& parser) {
-    if (auto* terminal = dynamic_cast<antlr4::tree::TerminalNode*>(tree)) {
-        return makeNode("token", locationOf(terminal->getSymbol()),
-                        terminal->getText());
-    }
-
-    auto* context = dynamic_cast<antlr4::ParserRuleContext*>(tree);
-    const std::size_t rule = context->getRuleIndex();
-    if (isOperatorChain(rule) && hasCompleteChain(context)) {
-        return buildOperatorChain(context, parser);
-    }
-
-    Tree result = makeNode(parser.getRuleNames()[rule],
-                           locationOf(context->getStart()), {}, rule);
-    for (auto* child : context->children) {
-        if (auto* terminal = dynamic_cast<antlr4::tree::TerminalNode*>(child);
-            terminal &&
-            terminal->getSymbol()->getType() == antlr4::Token::EOF) {
-            continue;
-        }
-        result->children.push_back(buildTree(child, parser));
-    }
+std::unique_ptr<Program> buildTree(Parser::ProgramContext* program) {
+    auto result = makeNode<Program>(program);
+    for (auto* function : program->sourceItem())
+        result->functions.push_back(buildFunction(function));
     return result;
 }
 

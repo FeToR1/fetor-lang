@@ -16,7 +16,7 @@ struct ParseError {
 };
 
 struct ParseResult {
-    std::unique_ptr<Node> tree;
+    std::unique_ptr<Program> tree;
     std::vector<ParseError> errors;
 };
 

@@ -29,6 +29,7 @@ int main(int argc, char* argv[]) {
         std::cerr << argv[1] << ':' << error.line << ':' << error.column + 1
                   << ": " << error.message << '\n';
     }
+    if (!result.tree) return 1;
     std::ofstream output(argv[2]);
     if (!output) {
         std::cerr << "Cannot open output file: " << argv[2] << '\n';

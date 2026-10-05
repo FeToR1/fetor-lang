@@ -7,7 +7,6 @@
 
 namespace fetor::detail {
 
-std::unique_ptr<Node> buildTree(antlr4::tree::ParseTree* tree,
-                                const FETORParser& parser);
+std::unique_ptr<Program> buildTree(FETORParser::ProgramContext* program);
 
 }  // namespace fetor::detail

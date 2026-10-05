@@ -27,7 +27,7 @@ FetchContent_MakeAvailable(antlr4)
 
 add_library(fetor_frontend STATIC ${FETOR_GEN_SOURCES} src/parse.cpp src/tree_builder.cpp)
 target_include_directories(fetor_frontend
-    PUBLIC "${FETOR_PUBLIC_INCLUDE_DIR}" "${FETOR_GEN_DIR}"
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    PUBLIC "${FETOR_PUBLIC_INCLUDE_DIR}"
+    PRIVATE "${FETOR_GEN_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
-target_link_libraries(fetor_frontend PUBLIC antlr4_static)
+target_link_libraries(fetor_frontend PRIVATE antlr4_static)
