@@ -1,0 +1,101 @@
+#include "fetor/cfg.h"
+
+#include <utility>
+
+namespace fetor {
+namespace {
+
+class CFGBuilder : public Visitor {
+   public:
+    CFGBuilder(AnalysisResult& result, const std::string& sourceName)
+        : result_(result), sourceName_(sourceName) {}
+
+    void visit(const Program& program) override {
+        for (const auto& function : program.functions) function->accept(*this);
+    }
+
+    void visit(const Function& function) override {
+        if (!function.body) return;
+        graph_ = {};
+        graph_.sourceName = sourceName_;
+        graph_.function = &function;
+        current_ = graph_.entry = addBlock();
+        const auto errorsBefore = result_.errors.size();
+        function.body->accept(*this);
+        if (result_.errors.size() == errorsBefore)
+            result_.functions.push_back(std::move(graph_));
+    }
+
+    void visit(const Block& block) override {
+        for (const auto& statement : block.statements) statement->accept(*this);
+    }
+
+    void visit(const Declaration& declaration) override {
+        graph_.blocks[current_].operations.push_back(&declaration);
+    }
+
+    void visit(const Expression& expression) override {
+        graph_.blocks[current_].operations.push_back(&expression);
+    }
+
+    void visit(const If& branch) override {
+        const auto thenBlock = addBlock();
+        const auto afterBlock = addBlock();
+        const auto elseBlock = branch.elseBody ? addBlock() : afterBlock;
+        graph_.blocks[current_].terminator =
+            Branch{branch.condition.get(), thenBlock, elseBlock};
+
+        current_ = thenBlock;
+        branch.thenBody.accept(*this);
+        graph_.blocks[current_].terminator = Jump{afterBlock};
+
+        if (branch.elseBody) {
+            current_ = elseBlock;
+            branch.elseBody->accept(*this);
+            graph_.blocks[current_].terminator = Jump{afterBlock};
+        }
+        current_ = afterBlock;
+    }
+
+    void visit(const Loop& loop) override {
+        error(loop, "CFG construction for loops is not implemented yet");
+    }
+
+    void visit(const Break& statement) override {
+        error(statement, "CFG construction for break is not implemented yet");
+    }
+
+   private:
+    AnalysisResult& result_;
+    const std::string& sourceName_;
+    FunctionCFG graph_;
+    BlockId current_ = 0;
+
+    BlockId addBlock() {
+        graph_.blocks.emplace_back();
+        return graph_.blocks.size() - 1;
+    }
+
+    void error(const Node& node, const std::string& message) {
+        result_.errors.push_back({sourceName_, node.location, message});
+    }
+};
+
+}  // namespace
+
+AnalysisResult analyze(std::vector<SourceFile> files) {
+    AnalysisResult result;
+    result.files = std::move(files);
+    for (const auto& file : result.files) {
+        if (!file.tree) {
+            result.errors.push_back(
+                {file.name, {}, "Missing AST for input file"});
+            continue;
+        }
+        CFGBuilder builder(result, file.name);
+        file.tree->accept(builder);
+    }
+    return result;
+}
+
+}  // namespace fetor

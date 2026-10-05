@@ -55,4 +55,7 @@ struct AnalysisResult {
     std::vector<AnalysisError> errors;
 };
 
+// Takes ownership of the ASTs. Functions with analysis errors have no CFG.
+AnalysisResult analyze(std::vector<SourceFile> files);
+
 }  // namespace fetor
