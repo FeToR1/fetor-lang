@@ -8,6 +8,7 @@
 #include <variant>
 #include <vector>
 
+#include "fetor/op.h"
 #include "fetor/tree.h"
 
 namespace fetor {
@@ -25,16 +26,20 @@ struct Jump {
     BlockId target;
 };
 
+struct Computation {
+    std::unique_ptr<Op> operation;
+    BlockId target;
+};
+
 struct Branch {
-    const Expression* condition;
+    std::unique_ptr<Op> condition;
     BlockId trueTarget;
     BlockId falseTarget;
 };
 
 struct BasicBlock {
-    std::vector<const Node*>
-        operations;  // Expressions and declarations in order.
-    std::variant<Exit, Jump, Branch> terminator;
+    // Computation evaluates a tree and continues; Branch evaluates a condition.
+    std::variant<Exit, Computation, Jump, Branch> terminator;
 };
 
 struct FunctionCFG {
@@ -56,7 +61,7 @@ struct CallGraph {
 };
 
 struct AnalysisResult {
-    // Owns the ASTs referenced by graphs. Keep them while using the graphs.
+    // Owns function signatures referenced by graphs; each graph owns its Ops.
     std::vector<SourceFile> files;
     std::vector<FunctionCFG> functions;
     std::vector<AnalysisError> errors;

@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include "fetor/operator.h"
+
 namespace fetor {
 
 struct SourceLocation {
@@ -71,10 +73,13 @@ struct Block : Visitable<Block> {
 enum class ExpressionKind { Name, Literal, Unary, Binary, CallOrIndex };
 
 struct Expression : Visitable<Expression> {
-    Expression(ExpressionKind kind, std::string value, SourceLocation location)
-        : Visitable(location), kind(kind), value(std::move(value)) {}
+    Expression(ExpressionKind kind, std::string value, SourceLocation location,
+               Operator operatorKind = Operator::None)
+        : Visitable(location), kind(kind), value(std::move(value)),
+          operatorKind(operatorKind) {}
     ExpressionKind kind;
-    std::string value;
+    std::string value;  // Name, literal spelling or operator spelling for DOT.
+    Operator operatorKind;
     std::vector<std::unique_ptr<Expression>> operands;
 };
 
