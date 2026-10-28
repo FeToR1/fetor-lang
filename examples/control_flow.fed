@@ -1,0 +1,105 @@
+function main() as int
+    dim i, a, b as int
+
+    printf("1");
+
+    while 1
+        printf("2");
+
+        while 2
+            printf("3");
+
+            if 3 then
+                printf("break");
+            else
+                if 4 then
+                    printf("continue");
+                else
+                    printf("4");
+                end if
+            end if
+        wend
+
+        printf("5");
+
+        if 5 then
+            printf("break");
+        else
+            if 6 then
+                printf("continue");
+            else
+                printf("6");
+            end if
+        end if
+
+        printf("7");
+
+        do
+            printf("8");
+            if 9 then
+                printf("break");
+            end if
+        loop while 10
+
+        printf("11");
+
+        if 11 then
+            printf("break");
+        else
+            if 12 then
+                printf("continue");
+            else
+                printf("12");
+            end if
+        end if
+
+        printf("13");
+    wend
+
+    printf("14");
+
+    if a > 3 then
+        printf("1\n");
+    else
+        printf("2\n");
+    end if
+
+    # for (; i < 10;) has no initialization or iteration expression.
+    while i < 10
+        if a > b then
+            i = i + 2;
+        else
+            if 2 * 3 then
+                printf("break");
+            else
+                printf("continue");
+            end if
+        end if
+    wend
+
+    if 1 then
+        if 2 then
+            if 3 then
+                x();
+            else
+                y();
+            end if
+        else
+            z();
+        end if
+    end if
+
+    if a > 3 then
+        printf("1\n");
+    else
+        printf("2\n");
+    end if
+
+    while a < 3
+        printf("3\n");
+    wend
+
+    printf("Hello!\n");
+
+    # The current grammar has no return statement; C's return 0 is omitted.
+end function
