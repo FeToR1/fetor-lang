@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "fetor/operator.h"
+#include "fetor/type.h"
 
 namespace fetor {
 
@@ -56,11 +57,6 @@ struct Visitable : Node {
     }
 };
 
-struct Type {
-    std::string name;
-    std::vector<std::size_t> ranks;  // int()(,) has ranks {1, 2}.
-};
-
 struct Parameter {
     std::string name;
     Type type;
@@ -82,6 +78,7 @@ struct Expression : Visitable<Expression> {
     ExpressionKind kind;
     std::string value;  // Name, literal spelling or operator spelling for DOT.
     Operator operatorKind;
+    TypeKind literalTypeKind = TypeKind::Undefined;  // Set by the frontend for literals.
     std::vector<std::unique_ptr<Expression>> operands;
 };
 

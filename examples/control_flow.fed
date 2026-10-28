@@ -1,18 +1,23 @@
+function printf(message as string) as int
+function x() as int
+function y() as int
+function z() as int
+
 function main() as int
     dim i, a, b as int
 
     printf("1");
 
-    while 1
+    while 1 != 0
         printf("2");
 
-        while 2
+        while 2 != 0
             printf("3");
 
-            if 3 then
+            if 3 != 0 then
                 printf("break");
             else
-                if 4 then
+                if 4 != 0 then
                     printf("continue");
                 else
                     printf("4");
@@ -22,10 +27,10 @@ function main() as int
 
         printf("5");
 
-        if 5 then
+        if 5 != 0 then
             printf("break");
         else
-            if 6 then
+            if 6 != 0 then
                 printf("continue");
             else
                 printf("6");
@@ -36,17 +41,17 @@ function main() as int
 
         do
             printf("8");
-            if 9 then
+            if 9 != 0 then
                 printf("break");
             end if
-        loop while 10
+        loop while 10 != 0
 
         printf("11");
 
-        if 11 then
+        if 11 != 0 then
             printf("break");
         else
-            if 12 then
+            if 12 != 0 then
                 printf("continue");
             else
                 printf("12");
@@ -69,7 +74,7 @@ function main() as int
         if a > b then
             i = i + 2;
         else
-            if 2 * 3 then
+            if 2 * 3 != 0 then
                 printf("break");
             else
                 printf("continue");
@@ -77,9 +82,9 @@ function main() as int
         end if
     wend
 
-    if 1 then
-        if 2 then
-            if 3 then
+    if 1 != 0 then
+        if 2 != 0 then
+            if 3 != 0 then
                 x();
             else
                 y();

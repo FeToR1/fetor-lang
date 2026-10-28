@@ -79,26 +79,64 @@ Operator operatorOf(const antlr4::Token* token, bool unary = false) {
     }
 }
 
+TypeKind typeKindOf(const antlr4::Token* token) {
+    switch (token->getType()) {
+        case Parser::BOOL:
+        case Parser::BOOL_LIT:
+            return TypeKind::Bool;
+        case Parser::BYTE:
+            return TypeKind::Byte;
+        case Parser::INT:
+        case Parser::DEC_LIT:
+        case Parser::HEX_LIT:
+        case Parser::BITS_LIT:
+            return TypeKind::Int;
+        case Parser::UINT:
+            return TypeKind::UInt;
+        case Parser::LONG:
+            return TypeKind::Long;
+        case Parser::ULONG:
+            return TypeKind::ULong;
+        case Parser::CHAR:
+        case Parser::CHAR_LIT:
+            return TypeKind::Char;
+        case Parser::STRING:
+        case Parser::STRING_LIT:
+            return TypeKind::String;
+        default:
+            throw std::logic_error("Unexpected type or literal token");
+    }
+}
+
 Type buildType(Parser::TypeRefContext* context) {
     Type result;
     while (auto* array = dynamic_cast<Parser::ArrayTypeContext*>(context)) {
         std::size_t rank = 1;
         for (auto* child : array->children)
             if (child->getText() == ",") ++rank;
-        result.ranks.push_back(rank);
+        result.arrayRanks.push_back(rank);
         context = array->typeRef();
     }
-    result.name = context->getText();
-    std::reverse(result.ranks.begin(), result.ranks.end());
+    if (dynamic_cast<Parser::BuiltinTypeRefContext*>(context))
+        result.kind = typeKindOf(context->getStart());
+    else {
+        result.kind = TypeKind::Custom;
+        result.customName = context->getText();
+    }
+    std::reverse(result.arrayRanks.begin(), result.arrayRanks.end());
     return result;
 }
 
 ExprPtr buildExpression(Context* context) {
     if (auto* primary = dynamic_cast<Parser::PrimaryExprContext*>(context)) {
         if (primary->expr()) return buildExpression(primary->expr());
-        return makeExpression(primary->IDENTIFIER() ? ExpressionKind::Name
-                                                    : ExpressionKind::Literal,
-                              primary->getStart(), primary->getText());
+        auto result =
+            makeExpression(primary->IDENTIFIER() ? ExpressionKind::Name
+                                                 : ExpressionKind::Literal,
+                           primary->getStart(), primary->getText());
+        if (primary->literal())
+            result->literalTypeKind = typeKindOf(primary->getStart());
+        return result;
     }
     if (auto* unary = dynamic_cast<Parser::UnaryExprContext*>(context);
         unary && unary->unaryExpr()) {

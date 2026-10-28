@@ -9,3 +9,7 @@ add_test(NAME results COMMAND results_test)
 add_executable(return_paths_test return_paths.cpp)
 target_link_libraries(return_paths_test PRIVATE fetor_frontend fetor_analysis)
 add_test(NAME return_paths COMMAND return_paths_test)
+
+add_executable(type_analysis_test type_analysis.cpp)
+target_link_libraries(type_analysis_test PRIVATE fetor_frontend fetor_analysis)
+add_test(NAME type_analysis COMMAND type_analysis_test)

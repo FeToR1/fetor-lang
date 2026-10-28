@@ -51,8 +51,9 @@ void compact(FunctionCFG& graph) {
 class CFGBuilder : public Visitor {
    public:
     CFGBuilder(const Function& function, const std::string& sourceName,
+               const detail::ExpressionTypes& types,
                std::vector<AnalysisError>& errors)
-        : errors_(errors), ops_(function) {
+        : errors_(errors), ops_(types) {
         graph_.sourceName = sourceName;
         graph_.function = &function;
     }
@@ -145,6 +146,7 @@ class CFGBuilder : public Visitor {
 AnalysisResult analyze(std::vector<SourceFile> files) {
     AnalysisResult result;
     result.files = std::move(files);
+    const auto types = detail::checkTypes(result.files, result.errors);
     for (const auto& file : result.files) {
         if (!file.tree) {
             result.errors.push_back(
@@ -153,8 +155,9 @@ AnalysisResult analyze(std::vector<SourceFile> files) {
         }
         for (const auto& function : file.tree->functions) {
             if (!function->body) continue;
+            if (types.invalidFunctions.count(function.get())) continue;
             const auto errorsBefore = result.errors.size();
-            CFGBuilder builder(*function, file.name, result.errors);
+            CFGBuilder builder(*function, file.name, types.expressions, result.errors);
             auto graph = builder.build();
             if (result.errors.size() != errorsBefore) continue;
             // compact() leaves only blocks reachable from the function entry.

@@ -9,14 +9,9 @@
 #include <vector>
 
 #include "fetor/op.h"
-#include "fetor/tree.h"
+#include "fetor/source.h"
 
 namespace fetor {
-
-struct SourceFile {
-    std::string name;
-    std::unique_ptr<Program> tree;
-};
 
 using BlockId = std::size_t;  // Index in FunctionCFG::blocks.
 
@@ -51,12 +46,6 @@ struct FunctionCFG {
     const Function* function = nullptr;  // Name and signature from the AST.
     std::vector<BasicBlock> blocks;
     BlockId entry = 0;
-};
-
-struct AnalysisError {
-    std::string sourceName;
-    SourceLocation location;
-    std::string message;
 };
 
 struct CallGraph {

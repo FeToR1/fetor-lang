@@ -34,25 +34,15 @@ std::string escapeDot(const std::string& text) {
     return escaped;
 }
 
-std::string typeText(const Type& type) {
-    std::string result = type.name;
-    for (const auto rank : type.ranks) {
-        result += '(';
-        for (std::size_t i = 1; i < rank; ++i) result += ',';
-        result += ')';
-    }
-    return result;
-}
-
 std::string functionText(const Function& function) {
     std::string label = "function: " + function.name + '(';
     for (std::size_t i = 0; i < function.parameters.size(); ++i) {
         if (i) label += ", ";
         const auto& parameter = function.parameters[i];
-        label += parameter.name + " as " + typeText(parameter.type);
+        label += parameter.name + " as " + parameter.type.toString();
     }
     label += ')';
-    label += " as " + typeText(function.returnType);
+    label += " as " + function.returnType.toString();
     return label;
 }
 
@@ -79,7 +69,7 @@ class DotWriter : public Visitor {
         }
         std::string text = label;
         if (!operation.value.empty()) text += ": " + operation.value;
-        if (operation.type.has_value()) text += " as " + typeText(*operation.type);
+        if (operation.type.has_value()) text += " as " + operation.type->toString();
         const auto id = node(text);
         for (std::size_t i = 0; i < operation.operands.size(); ++i) {
             const auto child = write(*operation.operands[i]);
@@ -116,7 +106,7 @@ class DotWriter : public Visitor {
             if (i) label += ", ";
             label += declaration.names[i];
         }
-        node(label + " as " + typeText(declaration.type));
+        node(label + " as " + declaration.type.toString());
     }
 
     void visit(const If& branch) override {

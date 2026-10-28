@@ -1,0 +1,322 @@
+#include "types.h"
+
+#include <algorithm>
+#include <optional>
+
+namespace fetor::detail {
+namespace {
+
+using Value = ExpressionInfo;
+using Checked = std::optional<Value>;
+using Category = Value::Category;
+
+struct FunctionSymbol {
+    const Function* signature;
+    const Function* definition;
+    bool invalid = false;
+};
+using Functions = std::unordered_map<std::string, FunctionSymbol>;
+
+bool sameSignature(const Function& left, const Function& right) {
+    if (left.returnType != right.returnType ||
+        left.parameters.size() != right.parameters.size())
+        return false;
+    for (std::size_t i = 0; i < left.parameters.size(); ++i)
+        if (left.parameters[i].type != right.parameters[i].type) return false;
+    return true;
+}
+
+std::optional<Type> binaryType(Operator op, const Type& left,
+                               const Type& right) {
+    const bool same = left == right;
+    switch (op) {
+        case Operator::And:
+        case Operator::Or:
+            if (left.isScalar(TypeKind::Bool) && right.isScalar(TypeKind::Bool))
+                return Type{TypeKind::Bool};
+            break;
+        case Operator::Equal:
+        case Operator::NotEqual:
+            if (same &&
+                (left.isIntegerScalar() || left.isScalar(TypeKind::Char) ||
+                 left.isScalar(TypeKind::Bool) ||
+                 left.isScalar(TypeKind::String)))
+                return Type{TypeKind::Bool};
+            break;
+        case Operator::Less:
+        case Operator::LessEqual:
+        case Operator::Greater:
+        case Operator::GreaterEqual:
+            if (same &&
+                (left.isIntegerScalar() || left.isScalar(TypeKind::Char)))
+                return Type{TypeKind::Bool};
+            break;
+        case Operator::ShiftLeft:
+        case Operator::ShiftRight:
+            if (left.isIntegerScalar() && right.isIntegerScalar()) return left;
+            break;
+        default:
+            if (same && left.isIntegerScalar()) return left;
+    }
+    return std::nullopt;
+}
+
+class TypeChecker : public Visitor {
+   public:
+    TypeChecker(const Function& function, const std::string& sourceName,
+                const Functions& functions, ExpressionTypes& types,
+                std::vector<AnalysisError>& errors)
+        : function_(function),
+          sourceName_(sourceName),
+          functions_(functions),
+          types_(types),
+          errors_(errors) {}
+
+    void check() {
+        for (const auto& parameter : function_.parameters)
+            locals_.emplace(parameter.name, parameter.type);
+        if (!function_.body) return;
+        // Locals have function scope: collect declarations before checking
+        // uses.
+        function_.body->accept(*this);
+        collecting_ = false;
+        function_.body->accept(*this);
+    }
+    void visit(const Block& block) override {
+        for (const auto& statement : block.statements) statement->accept(*this);
+    }
+    void visit(const If& branch) override {
+        if (!collecting_) condition(*branch.condition);
+        branch.thenBody.accept(*this);
+        if (branch.elseBody) branch.elseBody->accept(*this);
+    }
+    void visit(const Loop& loop) override {
+        if (!collecting_) condition(*loop.condition);
+        loop.body.accept(*this);
+    }
+    void visit(const Result& result) override {
+        if (!collecting_)
+            expect(*result.value, infer(*result.value), function_.returnType,
+                   "function result");
+    }
+    void visit(const Expression& expression) override {
+        if (!collecting_) infer(expression);
+    }
+    void visit(const Declaration& declaration) override {
+        if (collecting_)
+            for (const auto& name : declaration.names)
+                if (!locals_.emplace(name, declaration.type).second)
+                    errors_.push_back({sourceName_, declaration.location,
+                                       "Duplicate local name '" + name + "'"});
+    }
+    void visit(const Program&) override {}
+    void visit(const Function&) override {}
+    void visit(const Break&) override {}
+
+   private:
+    const Function& function_;
+    const std::string& sourceName_;
+    const Functions& functions_;
+    ExpressionTypes& types_;
+    std::vector<AnalysisError>& errors_;
+    std::unordered_map<std::string, Type> locals_;
+    bool collecting_ = true;
+
+    void error(const Expression& expression, const std::string& message) {
+        errors_.push_back({sourceName_, expression.location, message});
+    }
+    void expect(const Expression& expression, const Checked& actual,
+                const Type& expected, const std::string& context) {
+        if (actual && actual->type != expected)
+            error(expression, "Type mismatch in " + context + ": expected " +
+                                  expected.toString() + ", got " +
+                                  actual->type.toString());
+    }
+    void condition(const Expression& expression) {
+        const auto value = infer(expression);
+        if (value && !value->type.isScalar(TypeKind::Bool))
+            error(expression, "Condition must have type bool, got " +
+                                  value->type.toString());
+    }
+    Checked infer(const Expression& expression) {
+        const auto cached = types_.find(&expression);
+        if (cached != types_.end()) return cached->second;
+        const auto result = inferUncached(expression);
+        if (result) types_.emplace(&expression, *result);
+        return result;
+    }
+    Checked inferUncached(const Expression& expression) {
+        switch (expression.kind) {
+            case ExpressionKind::Name: {
+                const auto found = locals_.find(expression.value);
+                if (found != locals_.end())
+                    return Value{found->second, Category::Variable};
+                error(expression,
+                      "Unknown variable '" + expression.value + "'");
+                return std::nullopt;
+            }
+            case ExpressionKind::Literal:
+                if (expression.literalTypeKind == TypeKind::Undefined) {
+                    error(expression, "Literal type is undefined");
+                    return std::nullopt;
+                }
+                return Value{Type{expression.literalTypeKind}};
+            case ExpressionKind::CallOrIndex:
+                return callOrIndex(expression);
+            case ExpressionKind::Unary: {
+                const auto operand = infer(*expression.operands.at(0));
+                if (!operand) return std::nullopt;
+                const auto& type = operand->type;
+                if (expression.operatorKind == Operator::Not
+                        ? type.isScalar(TypeKind::Bool)
+                        : type.isIntegerScalar())
+                    return Value{type};
+                error(expression, "Invalid operand for '" + expression.value +
+                                      "': " + type.toString());
+                return std::nullopt;
+            }
+            case ExpressionKind::Binary:
+                return binary(expression);
+        }
+        return std::nullopt;
+    }
+    Checked callOrIndex(const Expression& expression) {
+        const auto& base = *expression.operands.at(0);
+        std::vector<Checked> arguments;
+        for (std::size_t i = 1; i < expression.operands.size(); ++i)
+            arguments.push_back(infer(*expression.operands[i]));
+        if (base.kind == ExpressionKind::Name && !locals_.count(base.value)) {
+            const auto found = functions_.find(base.value);
+            if (found == functions_.end()) {
+                error(base, "Unknown function '" + base.value + "'");
+                return std::nullopt;
+            }
+            if (found->second.invalid) {
+                error(base,
+                      "Invalid declarations of function '" + base.value + "'");
+                return std::nullopt;
+            }
+            const auto& function = *found->second.signature;
+            if (arguments.size() != function.parameters.size())
+                error(expression,
+                      "Function '" + base.value + "' expects " +
+                          std::to_string(function.parameters.size()) +
+                          " arguments, got " +
+                          std::to_string(arguments.size()));
+            for (std::size_t i = 0;
+                 i < std::min(arguments.size(), function.parameters.size());
+                 ++i)
+                expect(*expression.operands[i + 1], arguments[i],
+                       function.parameters[i].type,
+                       "argument " + std::to_string(i + 1) + " of '" +
+                           base.value + "'");
+            return Value{function.returnType};
+        }
+        const auto array = infer(base);
+        if (!array) return std::nullopt;
+        if (!array->type.isArray()) {
+            error(expression,
+                  "Cannot index a value of type " + array->type.toString());
+            return std::nullopt;
+        }
+        if (arguments.size() != array->type.outerRank())
+            error(expression,
+                  "Array expects " + std::to_string(array->type.outerRank()) +
+                      " indices, got " + std::to_string(arguments.size()));
+        for (std::size_t i = 0; i < arguments.size(); ++i)
+            if (arguments[i] && !arguments[i]->type.isIntegerScalar())
+                error(*expression.operands[i + 1],
+                      "Array index must be an integer, got " +
+                          arguments[i]->type.toString());
+        return Value{array->type.elementType(), Category::Index};
+    }
+    Checked binary(const Expression& expression) {
+        std::vector<Checked> operands;
+        for (const auto& operand : expression.operands)
+            operands.push_back(infer(*operand));
+        if (expression.operatorKind == Operator::Assign) {
+            for (std::size_t i = 0; i + 1 < operands.size(); ++i) {
+                if (operands[i] && !operands[i]->assignable())
+                    error(*expression.operands[i],
+                          "Assignment target must be a variable or array "
+                          "element");
+                if (operands[i])
+                    expect(expression, operands.back(), operands[i]->type,
+                           "assignment");
+            }
+            return operands.front() ? Checked{Value{operands.front()->type}}
+                                    : std::nullopt;
+        }
+        auto left = operands.front();
+        for (std::size_t i = 1; i < operands.size(); ++i) {
+            const auto& right = operands[i];
+            if (!left || !right) {
+                left = std::nullopt;
+                continue;
+            }
+            const auto type =
+                binaryType(expression.operatorKind, left->type, right->type);
+            if (!type)
+                error(expression, "Invalid operand types for '" +
+                                      expression.value +
+                                      "': " + left->type.toString() + " and " +
+                                      right->type.toString());
+            left = type ? Checked{Value{*type}} : std::nullopt;
+        }
+        return left;
+    }
+};
+
+}  // namespace
+
+TypeInfo checkTypes(const std::vector<SourceFile>& files,
+                    std::vector<AnalysisError>& errors) {
+    TypeInfo result;
+    Functions functions;
+    for (const auto& file : files) {
+        if (!file.tree) continue;
+        for (const auto& function : file.tree->functions) {
+            const auto [entry, inserted] = functions.emplace(
+                function->name,
+                FunctionSymbol{function.get(),
+                               function->body ? function.get() : nullptr});
+            auto& symbol = entry->second;
+            if (!inserted && !sameSignature(*symbol.signature, *function)) {
+                errors.push_back({file.name, function->location,
+                                  "Conflicting declaration of function '" +
+                                      function->name + "'"});
+                symbol.invalid = true;
+            } else if (!inserted && function->body && symbol.definition) {
+                errors.push_back({file.name, function->location,
+                                  "Duplicate definition of function '" +
+                                      function->name + "'"});
+                symbol.invalid = true;
+            } else if (!inserted && function->body) {
+                symbol.definition = function.get();
+            }
+            std::unordered_set<std::string> parameters;
+            for (const auto& parameter : function->parameters)
+                if (!parameters.insert(parameter.name).second) {
+                    errors.push_back(
+                        {file.name, parameter.location,
+                         "Duplicate parameter name '" + parameter.name + "'"});
+                    symbol.invalid = true;
+                }
+        }
+    }
+    for (const auto& file : files) {
+        if (!file.tree) continue;
+        for (const auto& function : file.tree->functions) {
+            const auto errorsBefore = errors.size();
+            TypeChecker(*function, file.name, functions, result.expressions,
+                        errors)
+                .check();
+            if (errors.size() != errorsBefore ||
+                functions.at(function->name).invalid)
+                result.invalidFunctions.insert(function.get());
+        }
+    }
+    return result;
+}
+
+}  // namespace fetor::detail

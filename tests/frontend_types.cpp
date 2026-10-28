@@ -1,6 +1,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fetor/parse.h"
@@ -12,25 +13,41 @@ void require(bool condition, const std::string& message) {
 }
 
 void checkTypes() {
-    for (const std::string name :
-         {"bool", "byte", "int", "uint", "long", "ulong", "char", "string", "Custom"}) {
-        auto parsed = fetor::parse("function identity(x as " + name + ") as " + name);
-        require(parsed.tree && parsed.errors.empty(), "Cannot parse type " + name);
+    using K = fetor::TypeKind;
+    for (const auto& [name, kind] :
+         std::vector<std::pair<std::string, K>>{{"bool", K::Bool},
+                                                {"byte", K::Byte},
+                                                {"int", K::Int},
+                                                {"uint", K::UInt},
+                                                {"long", K::Long},
+                                                {"ulong", K::ULong},
+                                                {"char", K::Char},
+                                                {"string", K::String},
+                                                {"Custom", K::Custom},
+                                                {"Undefined", K::Custom}}) {
+        auto parsed =
+            fetor::parse("function identity(x as " + name + ") as " + name);
+        require(parsed.tree && parsed.errors.empty(),
+                "Cannot parse type " + name);
         const auto& function = *parsed.tree->functions.at(0);
         require(!function.body, "A declaration must not acquire a body");
-        require(function.returnType.name == name, "Incorrect result type " + name);
-        require(function.parameters.at(0).type.name == name,
+        require(function.returnType.kind == kind &&
+                    function.returnType.toString() == name,
+                "Incorrect result type " + name);
+        require(function.parameters.at(0).type.kind == kind &&
+                    function.parameters.at(0).type.toString() == name,
                 "Incorrect parameter type " + name);
     }
 
     auto arrays = fetor::parse("function arrays(x as int()(,)) as string()");
     require(arrays.tree && arrays.errors.empty(), "Cannot parse array types");
     const auto& function = *arrays.tree->functions.at(0);
-    require(function.parameters.at(0).type.name == "int" &&
-                function.parameters.at(0).type.ranks == std::vector<std::size_t>{1, 2},
+    require(function.parameters.at(0).type.kind == fetor::TypeKind::Int &&
+                function.parameters.at(0).type.arrayRanks ==
+                    std::vector<std::size_t>{1, 2},
             "Incorrect nested array parameter type");
-    require(function.returnType.name == "string" &&
-                function.returnType.ranks == std::vector<std::size_t>{1},
+    require(function.returnType.kind == fetor::TypeKind::String &&
+                function.returnType.arrayRanks == std::vector<std::size_t>{1},
             "Incorrect array result type");
 
     auto body = fetor::parse(
@@ -39,8 +56,10 @@ void checkTypes() {
         "if flag then a = x; else b = x; end if "
         "if flag then a = 1; end if "
         "end function");
-    require(body.tree && body.errors.empty(), "Typed bodies and optional else must parse");
-    require(body.tree->functions.at(0)->body != nullptr, "Missing function body");
+    require(body.tree && body.errors.empty(),
+            "Typed bodies and optional else must parse");
+    require(body.tree->functions.at(0)->body != nullptr,
+            "Missing function body");
 }
 
 void checkMissingTypes() {
@@ -56,8 +75,32 @@ void checkMissingTypes() {
              "function f() as int dim as int end function",
          }) {
         auto parsed = fetor::parse(source);
-        require(!parsed.tree && !parsed.errors.empty(), "Accepted invalid source: " + source);
-        require(parsed.errors.front().line > 0, "Missing syntax error location");
+        require(!parsed.tree && !parsed.errors.empty(),
+                "Accepted invalid source: " + source);
+        require(parsed.errors.front().line > 0,
+                "Missing syntax error location");
+    }
+}
+
+void checkLiteralKinds() {
+    using K = fetor::TypeKind;
+    for (const auto& [text, kind] :
+         std::vector<std::pair<std::string, K>>{{"true", K::Bool},
+                                                {"false", K::Bool},
+                                                {"'x'", K::Char},
+                                                {"\"text\"", K::String},
+                                                {"12", K::Int},
+                                                {"0x12", K::Int},
+                                                {"0b10", K::Int}}) {
+        auto parsed = fetor::parse("function literal() as " +
+                                   fetor::Type{kind}.toString() + " " + text +
+                                   " end function");
+        require(parsed.tree && parsed.errors.empty(),
+                "Cannot parse literal " + text);
+        const auto* result = dynamic_cast<const fetor::Result*>(
+            parsed.tree->functions.at(0)->body->statements.at(0).get());
+        require(result && result->value->literalTypeKind == kind,
+                "The frontend must classify literal " + text);
     }
 }
 
@@ -66,6 +109,7 @@ void checkMissingTypes() {
 int main() {
     try {
         checkTypes();
+        checkLiteralKinds();
         checkMissingTypes();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

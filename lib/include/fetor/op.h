@@ -22,7 +22,7 @@ struct Op {
     SourceLocation location;
     std::string value;  // Name, literal spelling or operator spelling for DOT.
     Operator operatorKind;
-    std::optional<Type> type;  // Only declarations have a type at this stage.
+    std::optional<Type> type;  // Value/declaration type; absent for function names.
     // Call/Index: callee/base first, then arguments/indices.
     // Other operations preserve AST operand order, including n-ary operators.
     std::vector<std::unique_ptr<Op>> operands;

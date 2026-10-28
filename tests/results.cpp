@@ -26,6 +26,12 @@ fetor::AnalysisResult analyze(const std::string& source) {
     auto parsed = parse(source);
     std::vector<fetor::SourceFile> files;
     files.push_back({"results.fed", std::move(parsed.tree)});
+    auto externals = parse(
+        "function work() as int function early() as int function final() as int "
+        "function later() as int function left() as int function right() as int "
+        "function unreachable() as int function inside() as int function after() as int "
+        "function leave() as int function tick() as int function done() as int");
+    files.push_back({"externals.fed", std::move(externals.tree)});
     auto result = fetor::analyze(std::move(files));
     require(result.errors.empty(), "Cannot analyze: " + source);
     return result;
