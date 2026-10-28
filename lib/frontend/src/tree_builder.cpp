@@ -158,7 +158,7 @@ ExprPtr buildExpression(Context* context) {
         return result;
     }
 
-    // All precedence levels have the same shape: operand (operator operand)*.
+    // Binary rules alternate operands/operators; assignment recurses on the right.
     auto result =
         buildExpression(static_cast<Context*>(context->children.front()));
     for (std::size_t index = 1; index < context->children.size(); index += 2) {
@@ -168,7 +168,7 @@ ExprPtr buildExpression(Context* context) {
         auto right = buildExpression(
             static_cast<Context*>(context->children[index + 1]));
         const auto kind = operatorOf(token);
-        if (result->kind == ExpressionKind::Binary &&
+        if (kind != Operator::Assign && result->kind == ExpressionKind::Binary &&
             result->operatorKind == kind) {
             result->operands.push_back(std::move(right));
         } else {

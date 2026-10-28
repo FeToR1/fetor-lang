@@ -1,6 +1,10 @@
 grammar FETOR;
 
-program: sourceItem* EOF;
+@lexer::members {
+    std::size_t parenthesisDepth_ = 0;
+}
+
+program: NEWLINE* (sourceItem NEWLINE*)* EOF;
 
 sourceItem: FUNCTION funcSignature functionBody?;
 
@@ -13,7 +17,7 @@ argDef: IDENTIFIER AS typeRef;
 functionBody: block END FUNCTION;
 
 // A bare expression is a function result and must finish its enclosing block.
-block: statement* resultExpression?;
+block: NEWLINE* (statement NEWLINE*)* (resultExpression NEWLINE*)?;
 resultExpression: expr;
 
 statement
@@ -35,7 +39,7 @@ expressionStatement: expr ';';
 
 expr: assignmentExpr;
 
-assignmentExpr: logicalOrExpr (ASSIGN logicalOrExpr)*;
+assignmentExpr: logicalOrExpr (ASSIGN assignmentExpr)?;
 logicalOrExpr: logicalAndExpr (OR logicalAndExpr)*;
 logicalAndExpr: bitwiseOrExpr (AND bitwiseOrExpr)*;
 bitwiseOrExpr: bitwiseXorExpr (BIT_OR bitwiseXorExpr)*;
@@ -94,8 +98,8 @@ DEC_LIT: [0-9]+;
 STRING_LIT: '"' ( '\\' . | ~["\\] )* '"';
 CHAR_LIT: '\'' ~['] '\'';
 
-LPAREN: '(';
-RPAREN: ')';
+LPAREN: '(' { ++parenthesisDepth_; };
+RPAREN: ')' { if (parenthesisDepth_ > 0) --parenthesisDepth_; };
 
 PLUS: '+';
 MINUS: '-';
@@ -125,6 +129,8 @@ NOT: '!';
 
 IDENTIFIER: [a-zA-Z_][a-zA-Z_0-9]*;
 
-WS: [ \t\r\n]+ -> skip;
+// Newlines delimit expressions unless an enclosing pair of parentheses continues them.
+NEWLINE: '\r'? '\n' { if (parenthesisDepth_ > 0) skip(); };
+WS: [ \t]+ -> skip;
 
 COMMENT: '#' ~[\r\n]* -> skip;

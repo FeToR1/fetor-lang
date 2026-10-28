@@ -115,6 +115,17 @@ void checkPrimitives() {
 void checkAssignmentsAndConditions() {
     valid("function f() as int dim x, y as int x = y = 2; x end function");
     valid(
+        "function f(a as int, b as int, c as int) as int a = (b = c); a end "
+        "function");
+    invalid(
+        "function f(a as int, b as int, c as int) as int (a = b) = c; a end "
+        "function",
+        "Assignment target");
+    invalid(
+        "function f(a as int, b as int, c as int) as int ((a = b)) = c; a end "
+        "function",
+        "Assignment target");
+    valid(
         "function f(flag as bool) as int if flag then 1 else 0 end if end "
         "function");
     valid("function f(flag as bool) as int while flag 1 wend 0 end function");

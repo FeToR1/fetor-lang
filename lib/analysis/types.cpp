@@ -266,15 +266,12 @@ class TypeChecker : public Visitor {
         for (const auto& operand : expression.operands)
             operands.push_back(infer(*operand));
         if (expression.operatorKind == Operator::Assign) {
-            for (std::size_t i = 0; i + 1 < operands.size(); ++i) {
-                if (operands[i] && !operands[i]->assignable())
-                    error(*expression.operands[i],
-                          "Assignment target must be a variable or array "
-                          "element");
-                if (operands[i])
-                    expect(expression, operands.back(), operands[i]->type,
-                           "assignment");
-            }
+            if (operands.front() && !operands.front()->assignable())
+                error(*expression.operands.front(),
+                      "Assignment target must be a variable or array element");
+            if (operands.front())
+                expect(expression, operands.back(), operands.front()->type,
+                       "assignment");
             return operands.front() ? Checked{Value{operands.front()->type}}
                                     : std::nullopt;
         }

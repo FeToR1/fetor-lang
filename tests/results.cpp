@@ -27,10 +27,14 @@ fetor::AnalysisResult analyze(const std::string& source) {
     std::vector<fetor::SourceFile> files;
     files.push_back({"results.fed", std::move(parsed.tree)});
     auto externals = parse(
-        "function work() as int function early() as int function final() as int "
-        "function later() as int function left() as int function right() as int "
-        "function unreachable() as int function inside() as int function after() as int "
-        "function leave() as int function tick() as int function done() as int");
+        "function work() as int function early() as int function final() as "
+        "int "
+        "function later() as int function left() as int function right() as "
+        "int "
+        "function unreachable() as int function inside() as int function "
+        "after() as int "
+        "function leave() as int function tick() as int function done() as "
+        "int");
     files.push_back({"externals.fed", std::move(externals.tree)});
     auto result = fetor::analyze(std::move(files));
     require(result.errors.empty(), "Cannot analyze: " + source);
@@ -245,6 +249,142 @@ void checkFibonacci() {
     }
 }
 
+void checkAssignmentTree() {
+    for (const std::string expression : {"a = b = c", "a = (b = c)"}) {
+        auto parsed = parse("function f(a as int, b as int, c as int) as int " +
+                            expression + " end function");
+        const auto* output = dynamic_cast<const fetor::Result*>(
+            parsed.tree->functions.at(0)->body->statements.at(0).get());
+        require(
+            output && output->value->operatorKind == fetor::Operator::Assign,
+            "Missing assignment result");
+        const auto& outer = *output->value;
+        require(outer.operands.size() == 2 && outer.operands[0]->value == "a" &&
+                    outer.operands[1]->operatorKind == fetor::Operator::Assign,
+                "Assignment must associate to the right");
+        const auto& inner = *outer.operands[1];
+        require(inner.operands.size() == 2 && inner.operands[0]->value == "b" &&
+                    inner.operands[1]->value == "c",
+                "The right assignment must retain its own operands");
+
+        auto analysis =
+            analyze("function f(a as int, b as int, c as int) as int " +
+                    expression + " end function");
+        const auto& graph = analysis.functions.at(0);
+        const auto& operation = *returned(graph, graph.entry).value;
+        require(operation.operands.size() == 2 &&
+                    operation.operands[0]->localId == 0 &&
+                    operation.operands[1]->operatorKind ==
+                        fetor::Operator::Assign &&
+                    operation.operands[1]->operands[0]->localId == 1 &&
+                    operation.operands[1]->operands[1]->localId == 2,
+                "The operation tree must keep assignment order and variable "
+                "bindings");
+    }
+
+    auto grouped = parse(
+        "function f(a as int, b as int, c as int) as int (a = b) = c end "
+        "function");
+    const auto& output = dynamic_cast<const fetor::Result&>(
+        *grouped.tree->functions.at(0)->body->statements.at(0));
+    require(
+        output.value->operands.size() == 2 &&
+            output.value->operands[0]->operatorKind == fetor::Operator::Assign,
+        "Parentheses on the left must not be flattened into an assignment "
+        "chain");
+}
+
+void checkLineBoundaries() {
+    for (const std::string kind : {"while", "until"}) {
+        for (const std::string ending : {"\n", "\r\n"}) {
+            for (const std::string value : {"-1", "+1", "(-1)"}) {
+                const std::string original =
+                    "\n# comment with an unmatched )\n"
+                    "function f(flag as bool) as int\n\n"
+                    "    do\n"
+                    "        '(';\n"
+                    "        \"(\";\n"
+                    "    loop " +
+                    kind +
+                    " flag # comment with an unmatched (\n\n"
+                    "    " +
+                    value +
+                    "\n"
+                    "end function\n# trailing comment )\n";
+                std::string source;
+                for (const auto ch : original)
+                    source += ch == '\n' ? ending : std::string(1, ch);
+                auto parsed = parse(source);
+                const auto& body = *parsed.tree->functions.at(0)->body;
+                require(body.statements.size() == 2,
+                        "A loop condition must stop at a newline");
+                const auto* loop =
+                    dynamic_cast<const fetor::Loop*>(body.statements[0].get());
+                const auto* output = dynamic_cast<const fetor::Result*>(
+                    body.statements[1].get());
+                require(
+                    loop &&
+                        loop->condition->kind == fetor::ExpressionKind::Name &&
+                        loop->condition->value == "flag",
+                    "The following expression must not enter the loop "
+                    "condition");
+                require(output &&
+                            output->location.line >
+                                loop->condition->location.line &&
+                            output->value->operatorKind ==
+                                (value == "+1" ? fetor::Operator::Positive
+                                               : fetor::Operator::Negative),
+                        "The following line must retain its unary result "
+                        "expression");
+                auto analysis = analyze(source);
+                require(count<fetor::Return>(analysis.functions.at(0)) == 1 &&
+                            count<fetor::Exit>(analysis.functions.at(0)) == 0,
+                        "A result after a loop must produce a complete CFG");
+            }
+        }
+    }
+
+    for (const std::string source : {
+             "function f(\n x as int,\n y as int\n) as int\n"
+             " (\n x + # comment with (\n (y * 2)\n )\nend function\n",
+             "function f(data as int(\n,\n)) as int\n data(\n 0,\n 1\n )\nend "
+             "function\n",
+             "function get() as int()\n\nfunction f() as int\n get(\n)(\n 0\n "
+             ")\nend function\n",
+             "function f(flag as bool) as int\n while flag\n (work());\n "
+             "wend\n -1\nend function\n",
+             "function f(flag as bool) as int\n while (\n flag and\n true\n "
+             ")\n (work());\n wend\n -1\nend function\n",
+             "function f(flag as bool) as int\n while flag\n -1\n wend\n "
+             "0\nend function\n",
+         }) {
+        auto analysis = analyze(source);
+        require(analysis.functions.size() == 1,
+                "Multiline parentheses must preserve the function body");
+    }
+
+    for (const std::string source : {
+             "function f() as int\n 1 +\n 2\nend function\n",
+             "function f() as int\n 1\n +2\nend function\n",
+             "function f() as int\n work()\n ;\nend function\n",
+             "function f(data as int()) as int\n data\n (0)\nend function\n",
+             "function f() as int\n (\n 1\nend function\n",
+             "function f() as int\n 1)\nend function\n",
+         }) {
+        const auto parsed = fetor::parse(source);
+        require(!parsed.tree && !parsed.errors.empty(),
+                "A newline must not silently continue an unparenthesized "
+                "expression");
+    }
+    // A failed parse with unmatched parentheses must not affect another lexer
+    // instance.
+    auto recovered = analyze(
+        "function f(flag as bool) as int\n do\n 0;\n loop while flag\n -1\nend "
+        "function\n");
+    require(recovered.errors.empty(),
+            "Parenthesis state must be local to each parse");
+}
+
 }  // namespace
 
 int main() {
@@ -255,6 +395,8 @@ int main() {
         checkLoops();
         checkDiscardAndDot();
         checkFibonacci();
+        checkAssignmentTree();
+        checkLineBoundaries();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

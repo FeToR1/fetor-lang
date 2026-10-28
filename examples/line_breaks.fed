@@ -1,0 +1,17 @@
+function afterLoop(flag as bool) as int
+    do
+        0;
+    loop while flag
+
+    -1
+end function
+
+function multiline(
+    x as int,
+    y as int
+) as int
+    (
+        x +
+        y * 2
+    )
+end function
