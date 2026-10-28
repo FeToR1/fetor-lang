@@ -5,9 +5,12 @@ namespace fetor::detail {
 std::unique_ptr<Op> OpBuilder::build(const Declaration& declaration) const {
     auto result = std::make_unique<Op>(OpKind::Declare, declaration.location);
     result->type = declaration.type;
-    for (const auto& name : declaration.names) {
+    const auto& bindings = declarations_.at(&declaration);
+    for (std::size_t i = 0; i < declaration.names.size(); ++i) {
+        const auto& name = declaration.names[i];
         auto variable = std::make_unique<Op>(OpKind::Name, declaration.location, name);
         variable->type = declaration.type;
+        variable->localId = bindings.at(i);
         result->operands.push_back(std::move(variable));
     }
     return result;
@@ -29,7 +32,10 @@ std::unique_ptr<Op> OpBuilder::build(const Expression& expression) const {
     auto result = std::make_unique<Op>(kind, expression.location, expression.value,
                                       expression.operatorKind);
     const auto type = types_.find(&expression);
-    if (type != types_.end()) result->type = type->second.type;
+    if (type != types_.end()) {
+        result->type = type->second.type;
+        result->localId = type->second.localId;
+    }
     for (const auto& operand : expression.operands)
         result->operands.push_back(build(*operand));
     return result;

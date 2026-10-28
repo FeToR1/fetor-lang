@@ -52,8 +52,9 @@ class CFGBuilder : public Visitor {
    public:
     CFGBuilder(const Function& function, const std::string& sourceName,
                const detail::ExpressionTypes& types,
+               const detail::DeclarationBindings& declarations,
                std::vector<AnalysisError>& errors)
-        : errors_(errors), ops_(types) {
+        : errors_(errors), ops_(types, declarations) {
         graph_.sourceName = sourceName;
         graph_.function = &function;
     }
@@ -157,7 +158,8 @@ AnalysisResult analyze(std::vector<SourceFile> files) {
             if (!function->body) continue;
             if (types.invalidFunctions.count(function.get())) continue;
             const auto errorsBefore = result.errors.size();
-            CFGBuilder builder(*function, file.name, types.expressions, result.errors);
+            CFGBuilder builder(*function, file.name, types.expressions,
+                               types.declarations, result.errors);
             auto graph = builder.build();
             if (result.errors.size() != errorsBefore) continue;
             // compact() leaves only blocks reachable from the function entry.

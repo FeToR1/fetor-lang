@@ -23,6 +23,7 @@ struct Op {
     std::string value;  // Name, literal spelling or operator spelling for DOT.
     Operator operatorKind;
     std::optional<Type> type;  // Value/declaration type; absent for function names.
+    std::optional<LocalId> localId;  // Resolved variable; independent of its spelling.
     // Call/Index: callee/base first, then arguments/indices.
     // Other operations preserve AST operand order, including n-ary operators.
     std::vector<std::unique_ptr<Op>> operands;

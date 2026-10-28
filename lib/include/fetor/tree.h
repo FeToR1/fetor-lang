@@ -18,6 +18,8 @@ struct SourceLocation {
     std::size_t column = 0;
 };
 
+using LocalId = std::size_t;  // Within a function; parameters use signature order.
+
 struct Program;
 struct Function;
 struct Block;

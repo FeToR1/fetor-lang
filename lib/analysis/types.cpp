@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 
 namespace fetor::detail {
 namespace {
@@ -65,49 +66,58 @@ class TypeChecker : public Visitor {
    public:
     TypeChecker(const Function& function, const std::string& sourceName,
                 const Functions& functions, ExpressionTypes& types,
+                DeclarationBindings& declarations,
                 std::vector<AnalysisError>& errors)
         : function_(function),
           sourceName_(sourceName),
           functions_(functions),
           types_(types),
+          declarations_(declarations),
           errors_(errors) {}
 
     void check() {
+        scopeNames_.emplace_back();
         for (const auto& parameter : function_.parameters)
-            locals_.emplace(parameter.name, parameter.type);
-        if (!function_.body) return;
-        // Locals have function scope: collect declarations before checking
-        // uses.
-        function_.body->accept(*this);
-        collecting_ = false;
-        function_.body->accept(*this);
+            declareLocal(
+                parameter.name,
+                Value{parameter.type, Category::Variable, nextLocalId_++});
+        if (function_.body) checkStatements(*function_.body);
     }
     void visit(const Block& block) override {
-        for (const auto& statement : block.statements) statement->accept(*this);
+        scopeNames_.emplace_back();
+        checkStatements(block);
+        for (const auto& name : scopeNames_.back()) {
+            const auto symbol = locals_.find(name);
+            symbol->second.pop_back();
+            if (symbol->second.empty()) locals_.erase(symbol);
+        }
+        scopeNames_.pop_back();
     }
     void visit(const If& branch) override {
-        if (!collecting_) condition(*branch.condition);
+        condition(*branch.condition);
         branch.thenBody.accept(*this);
         if (branch.elseBody) branch.elseBody->accept(*this);
     }
     void visit(const Loop& loop) override {
-        if (!collecting_) condition(*loop.condition);
+        condition(*loop.condition);
         loop.body.accept(*this);
     }
     void visit(const Result& result) override {
-        if (!collecting_)
-            expect(*result.value, infer(*result.value), function_.returnType,
-                   "function result");
+        expect(*result.value, infer(*result.value), function_.returnType,
+               "function result");
     }
-    void visit(const Expression& expression) override {
-        if (!collecting_) infer(expression);
-    }
+    void visit(const Expression& expression) override { infer(expression); }
     void visit(const Declaration& declaration) override {
-        if (collecting_)
-            for (const auto& name : declaration.names)
-                if (!locals_.emplace(name, declaration.type).second)
-                    errors_.push_back({sourceName_, declaration.location,
-                                       "Duplicate local name '" + name + "'"});
+        auto& bindings = declarations_[&declaration];
+        for (const auto& name : declaration.names) {
+            const auto id = nextLocalId_++;
+            if (declareLocal(name,
+                             Value{declaration.type, Category::Variable, id}))
+                bindings.push_back(id);
+            else
+                errors_.push_back({sourceName_, declaration.location,
+                                   "Duplicate local name '" + name + "'"});
+        }
     }
     void visit(const Program&) override {}
     void visit(const Function&) override {}
@@ -118,9 +128,31 @@ class TypeChecker : public Visitor {
     const std::string& sourceName_;
     const Functions& functions_;
     ExpressionTypes& types_;
+    DeclarationBindings& declarations_;
     std::vector<AnalysisError>& errors_;
-    std::unordered_map<std::string, Type> locals_;
-    bool collecting_ = true;
+    struct Binding {
+        Value value;
+        std::size_t depth;
+    };
+    std::unordered_map<std::string, std::vector<Binding>> locals_;
+    std::vector<std::vector<std::string>> scopeNames_;
+    LocalId nextLocalId_ = 0;
+
+    void checkStatements(const Block& block) {
+        for (const auto& statement : block.statements) statement->accept(*this);
+    }
+    bool declareLocal(const std::string& name, Value value) {
+        auto& bindings = locals_[name];
+        if (!bindings.empty() && bindings.back().depth == scopeNames_.size())
+            return false;
+        bindings.push_back({std::move(value), scopeNames_.size()});
+        scopeNames_.back().push_back(name);
+        return true;
+    }
+    const Value* findLocal(const std::string& name) const {
+        const auto found = locals_.find(name);
+        return found == locals_.end() ? nullptr : &found->second.back().value;
+    }
 
     void error(const Expression& expression, const std::string& message) {
         errors_.push_back({sourceName_, expression.location, message});
@@ -148,9 +180,8 @@ class TypeChecker : public Visitor {
     Checked inferUncached(const Expression& expression) {
         switch (expression.kind) {
             case ExpressionKind::Name: {
-                const auto found = locals_.find(expression.value);
-                if (found != locals_.end())
-                    return Value{found->second, Category::Variable};
+                if (const auto* local = findLocal(expression.value))
+                    return *local;
                 error(expression,
                       "Unknown variable '" + expression.value + "'");
                 return std::nullopt;
@@ -185,7 +216,7 @@ class TypeChecker : public Visitor {
         std::vector<Checked> arguments;
         for (std::size_t i = 1; i < expression.operands.size(); ++i)
             arguments.push_back(infer(*expression.operands[i]));
-        if (base.kind == ExpressionKind::Name && !locals_.count(base.value)) {
+        if (base.kind == ExpressionKind::Name && !findLocal(base.value)) {
             const auto found = functions_.find(base.value);
             if (found == functions_.end()) {
                 error(base, "Unknown function '" + base.value + "'");
@@ -309,7 +340,7 @@ TypeInfo checkTypes(const std::vector<SourceFile>& files,
         for (const auto& function : file.tree->functions) {
             const auto errorsBefore = errors.size();
             TypeChecker(*function, file.name, functions, result.expressions,
-                        errors)
+                        result.declarations, errors)
                 .check();
             if (errors.size() != errorsBefore ||
                 functions.at(function->name).invalid)
