@@ -1,0 +1,3 @@
+add_executable(frontend_types_test frontend_types.cpp)
+target_link_libraries(frontend_types_test PRIVATE fetor_frontend)
+add_test(NAME frontend_types COMMAND frontend_types_test)

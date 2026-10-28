@@ -4,11 +4,11 @@ program: sourceItem* EOF;
 
 sourceItem: FUNCTION funcSignature functionBody?;
 
-funcSignature: IDENTIFIER LPAREN argList? RPAREN (AS typeRef)?;
+funcSignature: IDENTIFIER LPAREN argList? RPAREN AS typeRef;
 
 argList: argDef (',' argDef)*;
 
-argDef: IDENTIFIER (AS typeRef)?;
+argDef: IDENTIFIER AS typeRef;
 
 functionBody: statement* END FUNCTION;
 
@@ -21,7 +21,7 @@ statement
     | expressionStatement
     ;
 
-varStatement: DIM identifierList? AS typeRef;
+varStatement: DIM identifierList AS typeRef;
 identifierList: IDENTIFIER (',' IDENTIFIER)*;
 ifStatement: IF expr THEN statement* (ELSE statement*)? END IF;
 whileStatement: WHILE expr statement* WEND;

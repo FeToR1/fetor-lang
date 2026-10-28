@@ -1,4 +1,4 @@
-function choosePath(x as int)
+function choosePath(x as int) as int
     if x > 0 then
         x = x + 1;
     else

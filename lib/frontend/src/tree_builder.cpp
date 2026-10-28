@@ -93,10 +93,6 @@ Type buildType(Parser::TypeRefContext* context) {
     return result;
 }
 
-std::optional<Type> optionalType(Parser::TypeRefContext* context) {
-    return context ? std::optional<Type>(buildType(context)) : std::nullopt;
-}
-
 ExprPtr buildExpression(Context* context) {
     if (auto* primary = dynamic_cast<Parser::PrimaryExprContext*>(context)) {
         if (primary->expr()) return buildExpression(primary->expr());
@@ -164,10 +160,8 @@ std::unique_ptr<Node> buildStatement(Parser::StatementContext* context) {
     if (auto* declaration = context->varStatement()) {
         auto result = makeNode<Declaration>(declaration);
         result->type = buildType(declaration->typeRef());
-        if (declaration->identifierList()) {
-            for (auto* identifier : declaration->identifierList()->IDENTIFIER())
-                result->names.push_back(identifier->getText());
-        }
+        for (auto* identifier : declaration->identifierList()->IDENTIFIER())
+            result->names.push_back(identifier->getText());
         return result;
     }
     if (auto* branch = context->ifStatement()) {
@@ -206,11 +200,11 @@ std::unique_ptr<Function> buildFunction(Parser::SourceItemContext* context) {
     auto result = makeNode<Function>(context);
     auto* signature = context->funcSignature();
     result->name = signature->IDENTIFIER()->getText();
-    result->returnType = optionalType(signature->typeRef());
+    result->returnType = buildType(signature->typeRef());
     if (signature->argList()) {
         for (auto* parameter : signature->argList()->argDef()) {
             result->parameters.push_back({parameter->IDENTIFIER()->getText(),
-                                          optionalType(parameter->typeRef()),
+                                          buildType(parameter->typeRef()),
                                           locationOf(parameter->getStart())});
         }
     }

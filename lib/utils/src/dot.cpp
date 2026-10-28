@@ -49,13 +49,10 @@ std::string functionText(const Function& function) {
     for (std::size_t i = 0; i < function.parameters.size(); ++i) {
         if (i) label += ", ";
         const auto& parameter = function.parameters[i];
-        label += parameter.name;
-        if (parameter.type.has_value())
-            label += " as " + typeText(*parameter.type);
+        label += parameter.name + " as " + typeText(parameter.type);
     }
     label += ')';
-    if (function.returnType.has_value())
-        label += " as " + typeText(*function.returnType);
+    label += " as " + typeText(function.returnType);
     return label;
 }
 

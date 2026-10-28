@@ -1,4 +1,4 @@
-function whileCount()
+function whileCount() as int
     dim i as int
     i = 0;
     while i < 3
@@ -6,7 +6,7 @@ function whileCount()
     wend
 end function
 
-function doWhileCount()
+function doWhileCount() as int
     dim i as int
     i = 0;
     do
@@ -14,7 +14,7 @@ function doWhileCount()
     loop while i < 3
 end function
 
-function doUntilCount()
+function doUntilCount() as int
     dim i as int
     i = 0;
     do

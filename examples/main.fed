@@ -1,4 +1,4 @@
-function main()
+function main() as int
     dim data as int()
     data(0) = 1;
 

@@ -1,3 +1,3 @@
-function increment(data as int())
+function increment(data as int()) as int
     data(0) = data(0) + 1;
 end function

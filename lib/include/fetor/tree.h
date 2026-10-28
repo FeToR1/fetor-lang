@@ -61,7 +61,7 @@ struct Type {
 
 struct Parameter {
     std::string name;
-    std::optional<Type> type;
+    Type type;
     SourceLocation location;
 };
 
@@ -113,7 +113,7 @@ struct Function : Visitable<Function> {
     using Visitable::Visitable;
     std::string name;
     std::vector<Parameter> parameters;
-    std::optional<Type> returnType;
+    Type returnType;
     std::unique_ptr<Block> body;  // nullptr means a declaration without a body.
 };
 
