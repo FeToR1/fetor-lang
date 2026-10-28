@@ -6,6 +6,8 @@
 #include <unordered_set>
 #include <utility>
 
+#include "cfg_traversal.h"
+
 namespace fetor::detail {
 namespace {
 
@@ -42,28 +44,17 @@ class InitializationChecker {
         parameters_.insert(graph_.parameterIds.begin(),
                            graph_.parameterIds.end());
         universe_ = parameters_;
-        std::vector<BlockId> reachable{graph_.entry};
-        std::vector<bool> seen(graph_.blocks.size());
-        seen[graph_.entry] = true;
-        for (std::size_t i = 0; i < reachable.size(); ++i) {
-            const auto id = reachable[i];
-            auto connect = [&](BlockId target, bool trueEdge) {
+        const auto reachable = reachableBlocks(graph_);
+        for (const auto id : reachable) {
+            const auto& basicBlock = graph_.blocks[id];
+            forEachTarget(basicBlock, [&](BlockId target, bool trueEdge) {
                 predecessors_[target].push_back({id, trueEdge});
-                if (!seen[target]) {
-                    seen[target] = true;
-                    reachable.push_back(target);
-                }
-            };
-            const auto& block = graph_.blocks[id].terminator;
+            });
+            const auto& block = basicBlock.terminator;
             if (const auto* computation = std::get_if<Computation>(&block)) {
                 collect(*computation->operation);
-                connect(computation->target, true);
             } else if (const auto* branch = std::get_if<Branch>(&block)) {
                 collect(*branch->condition);
-                connect(branch->trueTarget, true);
-                connect(branch->falseTarget, false);
-            } else if (const auto* jump = std::get_if<Jump>(&block)) {
-                connect(jump->target, true);
             } else if (const auto* result = std::get_if<Return>(&block)) {
                 collect(*result->value);
             }

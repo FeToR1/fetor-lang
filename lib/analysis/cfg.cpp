@@ -3,37 +3,16 @@
 #include <algorithm>
 #include <utility>
 
+#include "cfg_traversal.h"
 #include "initialization.h"
 #include "ops.h"
 
 namespace fetor {
 namespace {
 
-template <typename Action>
-void forEachTarget(BasicBlock& block, Action action) {
-    if (auto* computation = std::get_if<Computation>(&block.terminator)) {
-        action(computation->target);
-    } else if (auto* jump = std::get_if<Jump>(&block.terminator)) {
-        action(jump->target);
-    } else if (auto* branch = std::get_if<Branch>(&block.terminator)) {
-        action(branch->trueTarget);
-        action(branch->falseTarget);
-    }
-}
-
 // Remove unreachable continuations after break/results and number reachable blocks.
 void compact(FunctionCFG& graph) {
-    std::vector<BlockId> order{graph.entry};
-    std::vector<bool> seen(graph.blocks.size());
-    seen[graph.entry] = true;
-    for (std::size_t i = 0; i < order.size(); ++i) {
-        forEachTarget(graph.blocks[order[i]], [&](BlockId target) {
-            if (!seen[target]) {
-                seen[target] = true;
-                order.push_back(target);
-            }
-        });
-    }
+    auto order = detail::reachableBlocks(graph);
     std::stable_partition(order.begin(), order.end(), [&](BlockId id) {
         return !std::holds_alternative<Exit>(graph.blocks[id].terminator);
     });
@@ -42,7 +21,8 @@ void compact(FunctionCFG& graph) {
     std::vector<BasicBlock> blocks;
     for (const auto id : order) {
         auto block = std::move(graph.blocks[id]);
-        forEachTarget(block, [&](BlockId& target) { target = ids[target]; });
+        detail::forEachTarget(block,
+                              [&](BlockId& target, bool) { target = ids[target]; });
         blocks.push_back(std::move(block));
     }
     graph.entry = ids[graph.entry];
