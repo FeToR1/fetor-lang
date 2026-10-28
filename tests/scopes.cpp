@@ -124,7 +124,9 @@ void checkShadowBindings() {
                     declared->localId != returned->localId,
                 "A shadowing declaration and its uses need a distinct local "
                 "identity");
-        require(returned->localId == 0 && condition->localId == 1,
+        require(graph.parameterIds.size() == 2 &&
+                    returned->localId == graph.parameterIds[0] &&
+                    condition->localId == graph.parameterIds[1],
                 "Outer parameter identities must survive nested scope removal");
         require(
             returned->type && returned->type->isScalar(fetor::TypeKind::Int),
@@ -168,9 +170,9 @@ void checkSiblingBindings() {
 void checkFunctionShadowing() {
     auto result = analyze(
         "function target(x as int) as int "
-        "function f(flag as bool) as int "
+        "function f(flag as bool, data as int()) as int "
         "target(0); "
-        "if flag then dim target as int() target(0) = 1; end if "
+        "if flag then dim target as int() target = data; target(0) = 1; end if "
         "target(0) end function");
     require(result.errors.empty() && result.functions.size() == 1,
             "Function resolution must be restored after local shadowing");

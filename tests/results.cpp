@@ -272,12 +272,15 @@ void checkAssignmentTree() {
                     expression + " end function");
         const auto& graph = analysis.functions.at(0);
         const auto& operation = *returned(graph, graph.entry).value;
-        require(operation.operands.size() == 2 &&
-                    operation.operands[0]->localId == 0 &&
+        require(graph.parameterIds.size() == 3 &&
+                    operation.operands.size() == 2 &&
+                    operation.operands[0]->localId == graph.parameterIds[0] &&
                     operation.operands[1]->operatorKind ==
                         fetor::Operator::Assign &&
-                    operation.operands[1]->operands[0]->localId == 1 &&
-                    operation.operands[1]->operands[1]->localId == 2,
+                    operation.operands[1]->operands[0]->localId ==
+                        graph.parameterIds[1] &&
+                    operation.operands[1]->operands[1]->localId ==
+                        graph.parameterIds[2],
                 "The operation tree must keep assignment order and variable "
                 "bindings");
     }

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "initialization.h"
 #include "ops.h"
 
 namespace fetor {
@@ -162,6 +163,7 @@ AnalysisResult analyze(std::vector<SourceFile> files) {
                                types.declarations, result.errors);
             auto graph = builder.build();
             if (result.errors.size() != errorsBefore) continue;
+            graph.parameterIds = types.parameterIds.at(function.get());
             // compact() leaves only blocks reachable from the function entry.
             const bool missingResult = std::any_of(
                 graph.blocks.begin(), graph.blocks.end(), [](const BasicBlock& block) {
@@ -173,7 +175,9 @@ AnalysisResult analyze(std::vector<SourceFile> files) {
                      "Function '" + function->name + "' may finish without a result"});
                 continue;
             }
-            result.functions.push_back(std::move(graph));
+            detail::checkInitialization(graph, result.errors);
+            if (result.errors.size() == errorsBefore)
+                result.functions.push_back(std::move(graph));
         }
     }
     result.callGraph = buildCallGraph(result);

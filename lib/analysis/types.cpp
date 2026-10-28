@@ -75,13 +75,17 @@ class TypeChecker : public Visitor {
           declarations_(declarations),
           errors_(errors) {}
 
-    void check() {
+    std::vector<LocalId> check() {
         scopeNames_.emplace_back();
-        for (const auto& parameter : function_.parameters)
-            declareLocal(
-                parameter.name,
-                Value{parameter.type, Category::Variable, nextLocalId_++});
+        std::vector<LocalId> parameters;
+        for (const auto& parameter : function_.parameters) {
+            const auto id = nextLocalId_++;
+            declareLocal(parameter.name,
+                         Value{parameter.type, Category::Variable, id});
+            parameters.push_back(id);
+        }
         if (function_.body) checkStatements(*function_.body);
+        return parameters;
     }
     void visit(const Block& block) override {
         scopeNames_.emplace_back();
@@ -336,9 +340,10 @@ TypeInfo checkTypes(const std::vector<SourceFile>& files,
         if (!file.tree) continue;
         for (const auto& function : file.tree->functions) {
             const auto errorsBefore = errors.size();
-            TypeChecker(*function, file.name, functions, result.expressions,
-                        result.declarations, errors)
-                .check();
+            result.parameterIds[function.get()] =
+                TypeChecker(*function, file.name, functions, result.expressions,
+                            result.declarations, errors)
+                    .check();
             if (errors.size() != errorsBefore ||
                 functions.at(function->name).invalid)
                 result.invalidFunctions.insert(function.get());

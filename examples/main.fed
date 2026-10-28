@@ -1,11 +1,13 @@
 function main() as int
-    dim data as int()
-    data(0) = 1;
-
     choosePath(1);
     whileCount();
     doWhileCount();
     doUntilCount();
-    increment(data);
     0
+end function
+
+function useData(data as int()) as int
+    data(0) = 1;
+    increment(data);
+    data(0)
 end function

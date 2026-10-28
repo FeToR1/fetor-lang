@@ -24,6 +24,7 @@ using DeclarationBindings =
 struct TypeInfo {
     ExpressionTypes expressions;
     DeclarationBindings declarations;
+    std::unordered_map<const Function*, std::vector<LocalId>> parameterIds;
     std::unordered_set<const Function*> invalidFunctions;
 };
 

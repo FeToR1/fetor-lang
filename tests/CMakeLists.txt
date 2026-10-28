@@ -17,3 +17,8 @@ add_test(NAME type_analysis COMMAND type_analysis_test)
 add_executable(scopes_test scopes.cpp)
 target_link_libraries(scopes_test PRIVATE fetor_frontend fetor_analysis)
 add_test(NAME scopes COMMAND scopes_test)
+
+add_executable(initialization_test initialization.cpp)
+target_include_directories(initialization_test PRIVATE "${PROJECT_SOURCE_DIR}/lib/analysis")
+target_link_libraries(initialization_test PRIVATE fetor_frontend fetor_analysis)
+add_test(NAME initialization COMMAND initialization_test)

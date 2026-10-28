@@ -44,6 +44,7 @@ struct BasicBlock {
 struct FunctionCFG {
     std::string sourceName;
     const Function* function = nullptr;  // Name and signature from the AST.
+    std::vector<LocalId> parameterIds;  // Explicit bindings, in signature order.
     std::vector<BasicBlock> blocks;
     BlockId entry = 0;
 };
