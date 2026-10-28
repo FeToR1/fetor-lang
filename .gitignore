@@ -3,3 +3,5 @@
 lib/frontend/gen/*
 !lib/frontend/gen/.gitkeep
 /build/
+/.local/
+/.vscode/launch.json
