@@ -156,8 +156,19 @@ AnalysisResult analyze(std::vector<SourceFile> files) {
             const auto errorsBefore = result.errors.size();
             CFGBuilder builder(*function, file.name, result.errors);
             auto graph = builder.build();
-            if (result.errors.size() == errorsBefore)
-                result.functions.push_back(std::move(graph));
+            if (result.errors.size() != errorsBefore) continue;
+            // compact() leaves only blocks reachable from the function entry.
+            const bool missingResult = std::any_of(
+                graph.blocks.begin(), graph.blocks.end(), [](const BasicBlock& block) {
+                    return std::holds_alternative<Exit>(block.terminator);
+                });
+            if (missingResult) {
+                result.errors.push_back(
+                    {file.name, function->location,
+                     "Function '" + function->name + "' may finish without a result"});
+                continue;
+            }
+            result.functions.push_back(std::move(graph));
         }
     }
     result.callGraph = buildCallGraph(result);

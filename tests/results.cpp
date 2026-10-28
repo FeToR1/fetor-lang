@@ -193,12 +193,12 @@ void checkLoops() {
 }
 
 void checkDiscardAndDot() {
-    auto discarded = analyze("function f() as int work(); end function");
+    auto discarded = analyze("function f() as int work(); 42 end function");
     const auto& discardedGraph = discarded.functions.at(0);
-    require(count<fetor::Return>(discardedGraph) == 0 &&
+    require(count<fetor::Return>(discardedGraph) == 1 &&
                 count<fetor::Computation>(discardedGraph) == 1 &&
-                count<fetor::Exit>(discardedGraph) == 1,
-            "Discarding a value must preserve a detectable valueless exit");
+                count<fetor::Exit>(discardedGraph) == 0,
+            "Discarding a value must continue to the final result");
 
     auto value = analyze("function f() as int 42 end function");
     const auto& valueGraph = value.functions.at(0);
