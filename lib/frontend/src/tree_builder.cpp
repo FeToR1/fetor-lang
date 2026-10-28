@@ -146,11 +146,15 @@ ExprPtr buildExpression(Context* context) {
 
 std::unique_ptr<Node> buildStatement(Parser::StatementContext* context);
 
-Block buildBlock(const std::vector<Parser::StatementContext*>& statements,
-                 antlr4::Token* start) {
-    Block result(locationOf(start));
-    for (auto* statement : statements)
+Block buildBlock(Parser::BlockContext* context) {
+    Block result(locationOf(context->getStart()));
+    for (auto* statement : context->statement())
         result.statements.push_back(buildStatement(statement));
+    if (auto* expression = context->resultExpression()) {
+        auto value = makeNode<Result>(expression);
+        value->value = buildExpression(expression->expr());
+        result.statements.push_back(std::move(value));
+    }
     return result;
 }
 
@@ -167,30 +171,22 @@ std::unique_ptr<Node> buildStatement(Parser::StatementContext* context) {
     if (auto* branch = context->ifStatement()) {
         auto result = makeNode<If>(branch);
         result->condition = buildExpression(branch->expr());
-        result->thenBody = Block(locationOf(branch->THEN()->getSymbol()));
+        result->thenBody = buildBlock(branch->block(0));
         if (branch->ELSE())
-            result->elseBody.emplace(locationOf(branch->ELSE()->getSymbol()));
-        for (auto* statement : branch->statement()) {
-            const bool inElse =
-                branch->ELSE() &&
-                statement->getStart()->getTokenIndex() >
-                    branch->ELSE()->getSymbol()->getTokenIndex();
-            auto& body = inElse ? *result->elseBody : result->thenBody;
-            body.statements.push_back(buildStatement(statement));
-        }
+            result->elseBody = buildBlock(branch->block(1));
         return result;
     }
     if (auto* loop = context->whileStatement()) {
         auto result = makeNode<Loop>(loop);
         result->condition = buildExpression(loop->expr());
-        result->body = buildBlock(loop->statement(), loop->getStart());
+        result->body = buildBlock(loop->block());
         return result;
     }
     if (auto* loop = context->doStatement()) {
         auto result = makeNode<Loop>(loop);
         result->kind = loop->UNTIL() ? LoopKind::DoUntil : LoopKind::DoWhile;
         result->condition = buildExpression(loop->expr());
-        result->body = buildBlock(loop->statement(), loop->getStart());
+        result->body = buildBlock(loop->block());
         return result;
     }
     return makeNode<Break>(context->breakStatement());
@@ -209,8 +205,7 @@ std::unique_ptr<Function> buildFunction(Parser::SourceItemContext* context) {
         }
     }
     if (auto* body = context->functionBody()) {
-        result->body = std::make_unique<Block>(
-            buildBlock(body->statement(), body->getStart()));
+        result->body = std::make_unique<Block>(buildBlock(body->block()));
     }
     return result;
 }

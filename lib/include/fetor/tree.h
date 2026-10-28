@@ -24,6 +24,7 @@ struct Declaration;
 struct If;
 struct Loop;
 struct Break;
+struct Result;
 struct Expression;
 
 struct Visitor {
@@ -35,6 +36,7 @@ struct Visitor {
     virtual void visit(const If&) = 0;
     virtual void visit(const Loop&) = 0;
     virtual void visit(const Break&) = 0;
+    virtual void visit(const Result&) = 0;
     virtual void visit(const Expression&) = 0;
 };
 
@@ -81,6 +83,12 @@ struct Expression : Visitable<Expression> {
     std::string value;  // Name, literal spelling or operator spelling for DOT.
     Operator operatorKind;
     std::vector<std::unique_ptr<Expression>> operands;
+};
+
+// A block's final expression without ';' completes the enclosing function.
+struct Result : Visitable<Result> {
+    using Visitable::Visitable;
+    std::unique_ptr<Expression> value;
 };
 
 struct Declaration : Visitable<Declaration> {

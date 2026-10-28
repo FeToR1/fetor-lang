@@ -30,6 +30,8 @@ CallGraph buildCallGraph(const AnalysisResult& analysis) {
                 collectCalls(*computation->operation, function.function->name, result);
             else if (const auto* branch = std::get_if<Branch>(&block.terminator))
                 collectCalls(*branch->condition, function.function->name, result);
+            else if (const auto* returned = std::get_if<Return>(&block.terminator))
+                collectCalls(*returned->value, function.function->name, result);
         }
     }
     return result;

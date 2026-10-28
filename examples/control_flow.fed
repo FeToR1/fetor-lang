@@ -101,5 +101,5 @@ function main() as int
 
     printf("Hello!\n");
 
-    # The current grammar has no return statement; C's return 0 is omitted.
+    0
 end function

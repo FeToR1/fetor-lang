@@ -20,7 +20,7 @@ void forEachTarget(BasicBlock& block, Action action) {
     }
 }
 
-// Remove unreachable continuations after break and number reachable blocks.
+// Remove unreachable continuations after break/results and number reachable blocks.
 void compact(FunctionCFG& graph) {
     std::vector<BlockId> order{graph.entry};
     std::vector<bool> seen(graph.blocks.size());
@@ -76,6 +76,10 @@ class CFGBuilder : public Visitor {
 
     void visit(const Expression& expression) override {
         compute(ops_.build(expression));
+    }
+
+    void visit(const Result& result) override {
+        next_ = addBlock(Return{ops_.build(*result.value)});
     }
 
     void visit(const If& branch) override {

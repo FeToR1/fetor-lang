@@ -31,6 +31,10 @@ struct Computation {
     BlockId target;
 };
 
+struct Return {
+    std::unique_ptr<Op> value;
+};
+
 struct Branch {
     std::unique_ptr<Op> condition;
     BlockId trueTarget;
@@ -38,8 +42,8 @@ struct Branch {
 };
 
 struct BasicBlock {
-    // Computation evaluates a tree and continues; Branch evaluates a condition.
-    std::variant<Exit, Computation, Jump, Branch> terminator;
+    // Return evaluates a result and has no successor; Exit is valueless fallthrough.
+    std::variant<Exit, Computation, Jump, Branch, Return> terminator;
 };
 
 struct FunctionCFG {

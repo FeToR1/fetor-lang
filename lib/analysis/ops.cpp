@@ -25,6 +25,7 @@ class LocalCollector : public Visitor {
     void visit(const Loop& loop) override { loop.body.accept(*this); }
     void visit(const Program&) override {}
     void visit(const Break&) override {}
+    void visit(const Result&) override {}
     void visit(const Expression&) override {}
 };
 

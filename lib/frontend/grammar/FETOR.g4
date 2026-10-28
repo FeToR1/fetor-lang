@@ -10,7 +10,11 @@ argList: argDef (',' argDef)*;
 
 argDef: IDENTIFIER AS typeRef;
 
-functionBody: statement* END FUNCTION;
+functionBody: block END FUNCTION;
+
+// A bare expression is a function result and must finish its enclosing block.
+block: statement* resultExpression?;
+resultExpression: expr;
 
 statement
     : varStatement
@@ -23,9 +27,9 @@ statement
 
 varStatement: DIM identifierList AS typeRef;
 identifierList: IDENTIFIER (',' IDENTIFIER)*;
-ifStatement: IF expr THEN statement* (ELSE statement*)? END IF;
-whileStatement: WHILE expr statement* WEND;
-doStatement: DO statement* LOOP (WHILE | UNTIL) expr;
+ifStatement: IF expr THEN block (ELSE block)? END IF;
+whileStatement: WHILE expr block WEND;
+doStatement: DO block LOOP (WHILE | UNTIL) expr;
 breakStatement: BREAK;
 expressionStatement: expr ';';
 

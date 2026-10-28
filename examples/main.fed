@@ -7,4 +7,5 @@ function main() as int
     doWhileCount();
     doUntilCount();
     increment(data);
+    0
 end function

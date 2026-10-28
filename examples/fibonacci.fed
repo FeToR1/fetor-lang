@@ -1,0 +1,15 @@
+function fib(n as int) as int
+    if n <= 1 then
+        n
+    end if
+
+    fib(n - 1) + fib(n - 2)
+end function
+
+function fibWithElse(n as int) as int
+    if n <= 1 then
+        n
+    else
+        fibWithElse(n - 1) + fibWithElse(n - 2)
+    end if
+end function

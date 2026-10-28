@@ -4,6 +4,7 @@ function whileCount() as int
     while i < 3
         i = i + 1;
     wend
+    i
 end function
 
 function doWhileCount() as int
@@ -12,6 +13,7 @@ function doWhileCount() as int
     do
         i = i + 1;
     loop while i < 3
+    i
 end function
 
 function doUntilCount() as int
@@ -20,4 +22,5 @@ function doUntilCount() as int
     do
         i = i + 1;
     loop until i == 3
+    i
 end function

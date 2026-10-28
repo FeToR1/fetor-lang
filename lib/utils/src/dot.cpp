@@ -137,6 +137,11 @@ class DotWriter : public Visitor {
 
     void visit(const Break&) override { node("break"); }
 
+    void visit(const Result& result) override {
+        const auto id = node("result");
+        edge(id, *result.value, "value");
+    }
+
     void visit(const Expression& expression) override {
         const char* label = "name";
         switch (expression.kind) {
@@ -219,6 +224,8 @@ void writeDot(const FunctionCFG& graph, std::ostream& output) {
             operation(*computation->operation, "operation");
         else if (const auto* branch = std::get_if<Branch>(&block.terminator))
             operation(*branch->condition, "condition");
+        else if (const auto* result = std::get_if<Return>(&block.terminator))
+            operation(*result->value, "result");
         output << "  }\n";
 
         auto transition = [&](const std::string& target,
@@ -235,7 +242,7 @@ void writeDot(const FunctionCFG& graph, std::ostream& output) {
             transition(targetName(branch->trueTarget), "true");
             transition(targetName(branch->falseTarget), "false");
         } else {
-            transition("exit");
+            transition("exit", "result");
         }
     }
     output << "}\n";
