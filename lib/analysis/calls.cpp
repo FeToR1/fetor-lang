@@ -3,16 +3,15 @@
 namespace fetor {
 namespace {
 
-void collectCalls(const Op& operation, const std::string& caller, CallGraph& graph) {
-    if (operation.kind == OpKind::Call) {
-        const auto& callee = *operation.operands.front();
-        if (callee.kind == OpKind::Name) {
-            graph.functions.insert(callee.value);
-            graph.edges.emplace(caller, callee.value);
-        }
+void collectCalls(const Op& operation, const std::string& caller,
+                  CallGraph& graph) {
+    if (const auto* call = std::get_if<CallOp>(&operation.data)) {
+        graph.functions.insert(call->function);
+        graph.edges.emplace(caller, call->function);
     }
-    for (const auto& operand : operation.operands)
-        collectCalls(*operand, caller, graph);
+    forEachOperand(operation, [&](const Op& operand) {
+        collectCalls(operand, caller, graph);
+    });
 }
 
 }  // namespace
@@ -26,11 +25,16 @@ CallGraph buildCallGraph(const AnalysisResult& analysis) {
     }
     for (const auto& function : analysis.functions) {
         for (const auto& block : function.blocks) {
-            if (const auto* computation = std::get_if<Computation>(&block.terminator))
-                collectCalls(*computation->operation, function.function->name, result);
-            else if (const auto* branch = std::get_if<Branch>(&block.terminator))
-                collectCalls(*branch->condition, function.function->name, result);
-            else if (const auto* returned = std::get_if<Return>(&block.terminator))
+            if (const auto* computation =
+                    std::get_if<Computation>(&block.terminator))
+                collectCalls(*computation->operation, function.function->name,
+                             result);
+            else if (const auto* branch =
+                         std::get_if<Branch>(&block.terminator))
+                collectCalls(*branch->condition, function.function->name,
+                             result);
+            else if (const auto* returned =
+                         std::get_if<Return>(&block.terminator))
                 collectCalls(*returned->value, function.function->name, result);
         }
     }

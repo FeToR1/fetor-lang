@@ -98,18 +98,20 @@ void checkShadowBindings() {
         require(result.errors.empty() && result.functions.size() == 1,
                 "Cannot analyze parameter shadowing");
         const auto& graph = result.functions[0];
-        const fetor::Op* declared = nullptr;
-        const fetor::Op* assigned = nullptr;
+        const fetor::LocalOp* declared = nullptr;
+        const fetor::LocalOp* assigned = nullptr;
         const fetor::Op* returned = nullptr;
         const fetor::Op* condition = nullptr;
         for (const auto& block : graph.blocks) {
             if (const auto* computation =
                     std::get_if<fetor::Computation>(&block.terminator)) {
                 const auto& operation = *computation->operation;
-                if (operation.kind == fetor::OpKind::Declare)
-                    declared = operation.operands.at(0).get();
-                if (operation.operatorKind == fetor::Operator::Assign)
-                    assigned = operation.operands.at(0).get();
+                if (const auto* declaration =
+                        std::get_if<fetor::DeclareOp>(&operation.data))
+                    declared = &declaration->variables.at(0);
+                if (const auto* assignment =
+                        std::get_if<fetor::AssignOp>(&operation.data))
+                    assigned = std::get_if<fetor::LocalOp>(&assignment->target);
             }
             if (const auto* output =
                     std::get_if<fetor::Return>(&block.terminator))
@@ -120,17 +122,18 @@ void checkShadowBindings() {
         }
         require(declared && assigned && returned && condition,
                 "Incomplete shadowing CFG");
-        require(declared->localId && assigned->localId == declared->localId &&
-                    declared->localId != returned->localId,
+        require(assigned->id == declared->id &&
+                    declared->id != std::get<fetor::LocalOp>(returned->data).id,
                 "A shadowing declaration and its uses need a distinct local "
                 "identity");
         require(graph.parameterIds.size() == 2 &&
-                    returned->localId == graph.parameterIds[0] &&
-                    condition->localId == graph.parameterIds[1],
+                    std::get<fetor::LocalOp>(returned->data).id ==
+                        graph.parameterIds[0] &&
+                    std::get<fetor::LocalOp>(condition->data).id ==
+                        graph.parameterIds[1],
                 "Outer parameter identities must survive nested scope removal");
-        require(
-            returned->type && returned->type->isScalar(fetor::TypeKind::Int),
-            "The final result must use the outer type");
+        require(returned->type.isScalar(fetor::TypeKind::Int),
+                "The final result must use the outer type");
     }
 }
 
@@ -145,18 +148,15 @@ void checkSiblingBindings() {
     for (const auto& block : result.functions[0].blocks) {
         if (const auto* computation =
                 std::get_if<fetor::Computation>(&block.terminator)) {
-            if (computation->operation->kind == fetor::OpKind::Declare)
-                for (const auto& name : computation->operation->operands) {
-                    require(name->localId.has_value(),
-                            "Missing declaration identity");
-                    declaredIds.insert(*name->localId);
-                }
+            if (const auto* declaration = std::get_if<fetor::DeclareOp>(
+                    &computation->operation->data))
+                for (const auto& local : declaration->variables)
+                    declaredIds.insert(local.id);
         }
         if (const auto* output =
                 std::get_if<fetor::Return>(&block.terminator)) {
-            require(output->value->localId.has_value(),
-                    "Missing result variable identity");
-            returnedIds.insert(*output->value->localId);
+            returnedIds.insert(
+                std::get<fetor::LocalOp>(output->value->data).id);
         }
     }
     require(declaredIds.size() == 4 && returnedIds.size() == 2,
@@ -184,13 +184,15 @@ void checkFunctionShadowing() {
         if (const auto* computation =
                 std::get_if<fetor::Computation>(&block.terminator)) {
             const auto& operation = *computation->operation;
-            if (operation.kind == fetor::OpKind::Call) ++calls;
-            if (operation.operatorKind == fetor::Operator::Assign &&
-                operation.operands.at(0)->kind == fetor::OpKind::Index)
-                ++indexes;
+            if (std::holds_alternative<fetor::CallOp>(operation.data)) ++calls;
+            if (const auto* assignment =
+                    std::get_if<fetor::AssignOp>(&operation.data))
+                if (std::holds_alternative<fetor::IndexOp>(assignment->target))
+                    ++indexes;
         }
         if (const auto* output = std::get_if<fetor::Return>(&block.terminator))
-            if (output->value->kind == fetor::OpKind::Call) ++calls;
+            if (std::holds_alternative<fetor::CallOp>(output->value->data))
+                ++calls;
     }
     require(calls == 2 && indexes == 1,
             "Calls and indexing must follow lexical bindings");

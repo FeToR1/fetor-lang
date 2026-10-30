@@ -1,44 +1,66 @@
 #include "ops.h"
 
 namespace fetor::detail {
+namespace {
 
-std::unique_ptr<Op> OpBuilder::build(const Declaration& declaration) const {
-    auto result = std::make_unique<Op>(OpKind::Declare, declaration.location);
-    result->type = declaration.type;
-    const auto& bindings = declarations_.at(&declaration);
-    for (std::size_t i = 0; i < declaration.names.size(); ++i) {
-        const auto& name = declaration.names[i];
-        auto variable = std::make_unique<Op>(OpKind::Name, declaration.location, name);
-        variable->type = declaration.type;
-        variable->localId = bindings.at(i);
-        result->operands.push_back(std::move(variable));
+struct LowerExpression {
+    const OpBuilder& ops;
+    const ExpressionInfo& info;
+
+    Op::Data operator()(const NameExpr& name) const {
+        return LocalOp{std::get<ExpressionInfo::Variable>(info.category).id,
+                       name.name};
     }
-    return result;
+    Op::Data operator()(const LiteralExpr& literal) const {
+        return LiteralOp{literal.spelling};
+    }
+    Op::Data operator()(const UnaryExpr& unary) const {
+        return UnaryOp{unary.operation, ops.build(*unary.operand)};
+    }
+    Op::Data operator()(const ChainExpr& chain) const {
+        ChainOp result{chain.operation,
+                       ops.build(*chain.first),
+                       ops.build(*chain.second),
+                       {}};
+        for (const auto& operand : chain.rest)
+            result.rest.push_back(ops.build(*operand));
+        return result;
+    }
+    Op::Data operator()(const AssignExpr& assignment) const {
+        auto target = ops.build(*assignment.target);
+        auto value = ops.build(*assignment.value);
+        if (auto* local = std::get_if<LocalOp>(&target->data))
+            return AssignOp{std::move(*local), std::move(value)};
+        return AssignOp{std::move(std::get<IndexOp>(target->data)),
+                        std::move(value)};
+    }
+    Op::Data operator()(const ApplyExpr& apply) const {
+        std::vector<OpPtr> arguments;
+        for (const auto& argument : apply.arguments)
+            arguments.push_back(ops.build(*argument));
+        if (std::holds_alternative<ExpressionInfo::Index>(info.category))
+            return IndexOp{ops.build(*apply.base), std::move(arguments)};
+        return CallOp{std::get<NameExpr>(apply.base->data).name,
+                      std::move(arguments)};
+    }
+};
+
+}  // namespace
+
+OpPtr OpBuilder::build(const Declaration& declaration) const {
+    DeclareOp result;
+    const auto& bindings = declarations_.at(&declaration);
+    for (std::size_t i = 0; i < declaration.names.size(); ++i)
+        result.variables.push_back({bindings.at(i), declaration.names[i]});
+    return std::make_unique<Op>(declaration.location, declaration.type,
+                                std::move(result));
 }
 
-std::unique_ptr<Op> OpBuilder::build(const Expression& expression) const {
-    OpKind kind;
-    switch (expression.kind) {
-        case ExpressionKind::Name: kind = OpKind::Name; break;
-        case ExpressionKind::Literal: kind = OpKind::Literal; break;
-        case ExpressionKind::Unary: kind = OpKind::Unary; break;
-        case ExpressionKind::Binary: kind = OpKind::Binary; break;
-        case ExpressionKind::CallOrIndex: {
-            kind = types_.at(&expression).category == ExpressionInfo::Category::Index
-                       ? OpKind::Index : OpKind::Call;
-            break;
-        }
-    }
-    auto result = std::make_unique<Op>(kind, expression.location, expression.value,
-                                      expression.operatorKind);
-    const auto type = types_.find(&expression);
-    if (type != types_.end()) {
-        result->type = type->second.type;
-        result->localId = type->second.localId;
-    }
-    for (const auto& operand : expression.operands)
-        result->operands.push_back(build(*operand));
-    return result;
+OpPtr OpBuilder::build(const Expression& expression) const {
+    const auto& info = types_.at(&expression);
+    return std::make_unique<Op>(
+        expression.location, info.type,
+        std::visit(LowerExpression{*this, info}, expression.data));
 }
 
 }  // namespace fetor::detail

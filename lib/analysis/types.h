@@ -1,8 +1,8 @@
 #pragma once
 
-#include <optional>
 #include <unordered_map>
 #include <unordered_set>
+#include <variant>
 #include <vector>
 
 #include "fetor/source.h"
@@ -10,11 +10,17 @@
 namespace fetor::detail {
 
 struct ExpressionInfo {
-    enum class Category { Value, Variable, Index };
+    struct RValue {};
+    struct Variable {
+        LocalId id;
+    };
+    struct Index {};
+
     Type type;
-    Category category = Category::Value;
-    std::optional<LocalId> localId;
-    bool assignable() const { return category != Category::Value; }
+    std::variant<RValue, Variable, Index> category = RValue{};
+    bool assignable() const {
+        return !std::holds_alternative<RValue>(category);
+    }
 };
 
 using ExpressionTypes = std::unordered_map<const Expression*, ExpressionInfo>;

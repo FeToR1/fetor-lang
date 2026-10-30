@@ -9,7 +9,6 @@ namespace {
 
 using Value = ExpressionInfo;
 using Checked = std::optional<Value>;
-using Category = Value::Category;
 
 struct FunctionSymbol {
     const Function* signature;
@@ -27,33 +26,33 @@ bool sameSignature(const Function& left, const Function& right) {
     return true;
 }
 
-std::optional<Type> binaryType(Operator op, const Type& left,
+std::optional<Type> binaryType(BinaryOperator op, const Type& left,
                                const Type& right) {
     const bool same = left == right;
     switch (op) {
-        case Operator::And:
-        case Operator::Or:
+        case BinaryOperator::And:
+        case BinaryOperator::Or:
             if (left.isScalar(TypeKind::Bool) && right.isScalar(TypeKind::Bool))
                 return Type{TypeKind::Bool};
             break;
-        case Operator::Equal:
-        case Operator::NotEqual:
+        case BinaryOperator::Equal:
+        case BinaryOperator::NotEqual:
             if (same &&
                 (left.isIntegerScalar() || left.isScalar(TypeKind::Char) ||
                  left.isScalar(TypeKind::Bool) ||
                  left.isScalar(TypeKind::String)))
                 return Type{TypeKind::Bool};
             break;
-        case Operator::Less:
-        case Operator::LessEqual:
-        case Operator::Greater:
-        case Operator::GreaterEqual:
+        case BinaryOperator::Less:
+        case BinaryOperator::LessEqual:
+        case BinaryOperator::Greater:
+        case BinaryOperator::GreaterEqual:
             if (same &&
                 (left.isIntegerScalar() || left.isScalar(TypeKind::Char)))
                 return Type{TypeKind::Bool};
             break;
-        case Operator::ShiftLeft:
-        case Operator::ShiftRight:
+        case BinaryOperator::ShiftLeft:
+        case BinaryOperator::ShiftRight:
             if (left.isIntegerScalar() && right.isIntegerScalar()) return left;
             break;
         default:
@@ -81,7 +80,7 @@ class TypeChecker : public Visitor {
         for (const auto& parameter : function_.parameters) {
             const auto id = nextLocalId_++;
             declareLocal(parameter.name,
-                         Value{parameter.type, Category::Variable, id});
+                         Value{parameter.type, Value::Variable{id}});
             parameters.push_back(id);
         }
         if (function_.body) checkStatements(*function_.body);
@@ -116,7 +115,7 @@ class TypeChecker : public Visitor {
         for (const auto& name : declaration.names) {
             const auto id = nextLocalId_++;
             if (declareLocal(name,
-                             Value{declaration.type, Category::Variable, id}))
+                             Value{declaration.type, Value::Variable{id}}))
                 bindings.push_back(id);
             else
                 errors_.push_back({sourceName_, declaration.location,
@@ -182,69 +181,93 @@ class TypeChecker : public Visitor {
         return result;
     }
     Checked inferUncached(const Expression& expression) {
-        switch (expression.kind) {
-            case ExpressionKind::Name: {
-                if (const auto* local = findLocal(expression.value))
-                    return *local;
-                error(expression,
-                      "Unknown variable '" + expression.value + "'");
-                return std::nullopt;
-            }
-            case ExpressionKind::Literal:
-                if (expression.literalTypeKind == TypeKind::Undefined) {
-                    error(expression, "Literal type is undefined");
-                    return std::nullopt;
-                }
-                return Value{Type{expression.literalTypeKind}};
-            case ExpressionKind::CallOrIndex:
-                return callOrIndex(expression);
-            case ExpressionKind::Unary: {
-                const auto operand = infer(*expression.operands.at(0));
-                if (!operand) return std::nullopt;
-                const auto& type = operand->type;
-                if (expression.operatorKind == Operator::Not
-                        ? type.isScalar(TypeKind::Bool)
-                        : type.isIntegerScalar())
-                    return Value{type};
-                error(expression, "Invalid operand for '" + expression.value +
-                                      "': " + type.toString());
-                return std::nullopt;
-            }
-            case ExpressionKind::Binary:
-                return binary(expression);
-        }
+        return std::visit(
+            [&](const auto& node) { return infer(node, expression); },
+            expression.data);
+    }
+    Checked infer(const NameExpr& name, const Expression& expression) {
+        if (const auto* local = findLocal(name.name)) return *local;
+        error(expression, "Unknown variable '" + name.name + "'");
         return std::nullopt;
     }
-    Checked callOrIndex(const Expression& expression) {
-        const auto& base = *expression.operands.at(0);
+    Checked infer(const LiteralExpr& literal, const Expression& expression) {
+        if (literal.type != TypeKind::Undefined)
+            return Value{Type{literal.type}};
+        error(expression, "Literal type is undefined");
+        return std::nullopt;
+    }
+    Checked infer(const UnaryExpr& unary, const Expression& expression) {
+        const auto operand = infer(*unary.operand);
+        if (!operand) return std::nullopt;
+        const auto& type = operand->type;
+        if (unary.operation == UnaryOperator::Not
+                ? type.isScalar(TypeKind::Bool)
+                : type.isIntegerScalar())
+            return Value{type};
+        error(expression, std::string("Invalid operand for '") +
+                              spelling(unary.operation) +
+                              "': " + type.toString());
+        return std::nullopt;
+    }
+    Checked infer(const AssignExpr& assignment, const Expression& expression) {
+        const auto target = infer(*assignment.target);
+        const auto value = infer(*assignment.value);
+        if (target && !target->assignable())
+            error(*assignment.target,
+                  "Assignment target must be a variable or array element");
+        if (target) expect(expression, value, target->type, "assignment");
+        return target ? Checked{Value{target->type}} : std::nullopt;
+    }
+    Checked infer(const ChainExpr& chain, const Expression& expression) {
+        auto left = infer(*chain.first);
+        chain.forEachTail([&](const Expression& operand) {
+            const auto right = infer(operand);
+            if (!left || !right) {
+                left = std::nullopt;
+                return;
+            }
+            const auto type =
+                binaryType(chain.operation, left->type, right->type);
+            if (!type)
+                error(expression, std::string("Invalid operand types for '") +
+                                      spelling(chain.operation) +
+                                      "': " + left->type.toString() + " and " +
+                                      right->type.toString());
+            left = type ? Checked{Value{*type}} : std::nullopt;
+        });
+        return left;
+    }
+    Checked infer(const ApplyExpr& apply, const Expression& expression) {
+        const auto& base = *apply.base;
         std::vector<Checked> arguments;
-        for (std::size_t i = 1; i < expression.operands.size(); ++i)
-            arguments.push_back(infer(*expression.operands[i]));
-        if (base.kind == ExpressionKind::Name && !findLocal(base.value)) {
-            const auto found = functions_.find(base.value);
+        for (const auto& argument : apply.arguments)
+            arguments.push_back(infer(*argument));
+        if (const auto* name = std::get_if<NameExpr>(&base.data);
+            name && !findLocal(name->name)) {
+            const auto found = functions_.find(name->name);
             if (found == functions_.end()) {
-                error(base, "Unknown function '" + base.value + "'");
+                error(base, "Unknown function '" + name->name + "'");
                 return std::nullopt;
             }
             if (found->second.invalid) {
                 error(base,
-                      "Invalid declarations of function '" + base.value + "'");
+                      "Invalid declarations of function '" + name->name + "'");
                 return std::nullopt;
             }
             const auto& function = *found->second.signature;
             if (arguments.size() != function.parameters.size())
                 error(expression,
-                      "Function '" + base.value + "' expects " +
+                      "Function '" + name->name + "' expects " +
                           std::to_string(function.parameters.size()) +
                           " arguments, got " +
                           std::to_string(arguments.size()));
             for (std::size_t i = 0;
                  i < std::min(arguments.size(), function.parameters.size());
                  ++i)
-                expect(*expression.operands[i + 1], arguments[i],
+                expect(*apply.arguments[i], arguments[i],
                        function.parameters[i].type,
                        "argument " + std::to_string(i + 1) + " of '" +
-                           base.value + "'");
+                           name->name + "'");
             return Value{function.returnType};
         }
         const auto array = infer(base);
@@ -260,42 +283,10 @@ class TypeChecker : public Visitor {
                       " indices, got " + std::to_string(arguments.size()));
         for (std::size_t i = 0; i < arguments.size(); ++i)
             if (arguments[i] && !arguments[i]->type.isIntegerScalar())
-                error(*expression.operands[i + 1],
+                error(*apply.arguments[i],
                       "Array index must be an integer, got " +
                           arguments[i]->type.toString());
-        return Value{array->type.elementType(), Category::Index};
-    }
-    Checked binary(const Expression& expression) {
-        std::vector<Checked> operands;
-        for (const auto& operand : expression.operands)
-            operands.push_back(infer(*operand));
-        if (expression.operatorKind == Operator::Assign) {
-            if (operands.front() && !operands.front()->assignable())
-                error(*expression.operands.front(),
-                      "Assignment target must be a variable or array element");
-            if (operands.front())
-                expect(expression, operands.back(), operands.front()->type,
-                       "assignment");
-            return operands.front() ? Checked{Value{operands.front()->type}}
-                                    : std::nullopt;
-        }
-        auto left = operands.front();
-        for (std::size_t i = 1; i < operands.size(); ++i) {
-            const auto& right = operands[i];
-            if (!left || !right) {
-                left = std::nullopt;
-                continue;
-            }
-            const auto type =
-                binaryType(expression.operatorKind, left->type, right->type);
-            if (!type)
-                error(expression, "Invalid operand types for '" +
-                                      expression.value +
-                                      "': " + left->type.toString() + " and " +
-                                      right->type.toString());
-            left = type ? Checked{Value{*type}} : std::nullopt;
-        }
-        return left;
+        return Value{array->type.elementType(), Value::Index{}};
     }
 };
 

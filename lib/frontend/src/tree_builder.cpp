@@ -21,59 +21,65 @@ std::unique_ptr<T> makeNode(Context* context) {
     return std::make_unique<T>(locationOf(context->getStart()));
 }
 
-ExprPtr makeExpression(ExpressionKind kind, antlr4::Token* token,
-                       std::string value = {},
-                       Operator operatorKind = Operator::None) {
-    return std::make_unique<Expression>(kind, std::move(value),
-                                        locationOf(token), operatorKind);
+ExprPtr makeExpression(antlr4::Token* token, Expression::Data data) {
+    return std::make_unique<Expression>(locationOf(token), std::move(data));
 }
 
-Operator operatorOf(const antlr4::Token* token, bool unary = false) {
+UnaryOperator unaryOperatorOf(const antlr4::Token* token) {
     switch (token->getType()) {
         case Parser::PLUS:
-            return unary ? Operator::Positive : Operator::Add;
+            return UnaryOperator::Positive;
         case Parser::MINUS:
-            return unary ? Operator::Negative : Operator::Subtract;
+            return UnaryOperator::Negative;
         case Parser::NOT:
-            return Operator::Not;
+            return UnaryOperator::Not;
         case Parser::BIT_NOT:
-            return Operator::BitNot;
-        case Parser::ASSIGN:
-            return Operator::Assign;
+            return UnaryOperator::BitNot;
+        default:
+            throw std::logic_error("Unexpected operator token");
+    }
+}
+
+BinaryOperator binaryOperatorOf(const antlr4::Token* token) {
+    switch (token->getType()) {
         case Parser::OR:
-            return Operator::Or;
+            return BinaryOperator::Or;
         case Parser::AND:
-            return Operator::And;
+            return BinaryOperator::And;
         case Parser::BIT_OR:
-            return Operator::BitOr;
+            return BinaryOperator::BitOr;
         case Parser::BIT_XOR:
-            return Operator::BitXor;
+            return BinaryOperator::BitXor;
         case Parser::BIT_AND:
-            return Operator::BitAnd;
+            return BinaryOperator::BitAnd;
         case Parser::EQ:
-            return Operator::Equal;
+            return BinaryOperator::Equal;
         case Parser::NEQ:
-            return Operator::NotEqual;
+            return BinaryOperator::NotEqual;
         case Parser::LT:
-            return Operator::Less;
+            return BinaryOperator::Less;
         case Parser::LE:
-            return Operator::LessEqual;
+            return BinaryOperator::LessEqual;
         case Parser::GT:
-            return Operator::Greater;
+            return BinaryOperator::Greater;
         case Parser::GE:
-            return Operator::GreaterEqual;
+            return BinaryOperator::GreaterEqual;
         case Parser::SHIFT_LEFT:
-            return Operator::ShiftLeft;
+            return BinaryOperator::ShiftLeft;
         case Parser::SHIFT_RIGHT:
-            return Operator::ShiftRight;
+            return BinaryOperator::ShiftRight;
+        case Parser::PLUS:
+            return BinaryOperator::Add;
+        case Parser::MINUS:
+            return BinaryOperator::Subtract;
         case Parser::MULT:
-            return Operator::Multiply;
+            return BinaryOperator::Multiply;
         case Parser::DIV:
-            return Operator::Divide;
+            return BinaryOperator::Divide;
         case Parser::FLOOR_DIV:
-            return Operator::FloorDivide;
+            return BinaryOperator::FloorDivide;
         case Parser::MOD:
-            return Operator::Modulo;
+            return BinaryOperator::Modulo;
         default:
             throw std::logic_error("Unexpected operator token");
     }
@@ -109,74 +115,66 @@ TypeKind typeKindOf(const antlr4::Token* token) {
 }
 
 Type buildType(Parser::TypeRefContext* context) {
-    Type result;
+    std::vector<std::size_t> ranks;
     while (auto* array = dynamic_cast<Parser::ArrayTypeContext*>(context)) {
         std::size_t rank = 1;
         for (auto* child : array->children)
             if (child->getText() == ",") ++rank;
-        result.arrayRanks.push_back(rank);
+        ranks.push_back(rank);
         context = array->typeRef();
     }
-    if (dynamic_cast<Parser::BuiltinTypeRefContext*>(context))
-        result.kind = typeKindOf(context->getStart());
-    else {
-        result.kind = TypeKind::Custom;
-        result.customName = context->getText();
-    }
-    std::reverse(result.arrayRanks.begin(), result.arrayRanks.end());
+    Type result = dynamic_cast<Parser::BuiltinTypeRefContext*>(context)
+                      ? Type{typeKindOf(context->getStart())}
+                      : Type{context->getText()};
+    result.arrayRanks.assign(ranks.rbegin(), ranks.rend());
     return result;
 }
 
 ExprPtr buildExpression(Context* context) {
     if (auto* primary = dynamic_cast<Parser::PrimaryExprContext*>(context)) {
         if (primary->expr()) return buildExpression(primary->expr());
-        auto result =
-            makeExpression(primary->IDENTIFIER() ? ExpressionKind::Name
-                                                 : ExpressionKind::Literal,
-                           primary->getStart(), primary->getText());
-        if (primary->literal())
-            result->literalTypeKind = typeKindOf(primary->getStart());
-        return result;
+        auto* token = primary->getStart();
+        if (primary->IDENTIFIER())
+            return makeExpression(token, NameExpr{token->getText()});
+        return makeExpression(token,
+                              LiteralExpr{typeKindOf(token), token->getText()});
     }
     if (auto* unary = dynamic_cast<Parser::UnaryExprContext*>(context);
-        unary && unary->unaryExpr()) {
-        auto result = makeExpression(ExpressionKind::Unary, unary->getStart(),
-                                     unary->getStart()->getText(),
-                                     operatorOf(unary->getStart(), true));
-        result->operands.push_back(buildExpression(unary->unaryExpr()));
-        return result;
-    }
+        unary && unary->unaryExpr())
+        return makeExpression(unary->getStart(),
+                              UnaryExpr{unaryOperatorOf(unary->getStart()),
+                                        buildExpression(unary->unaryExpr())});
     if (auto* call = dynamic_cast<Parser::PostfixExprContext*>(context);
         call && call->postfixExpr()) {
-        auto result =
-            makeExpression(ExpressionKind::CallOrIndex, call->getStart());
-        result->operands.push_back(buildExpression(call->postfixExpr()));
-        if (call->exprList()) {
+        ApplyExpr apply{buildExpression(call->postfixExpr()), {}};
+        if (call->exprList())
             for (auto* argument : call->exprList()->expr())
-                result->operands.push_back(buildExpression(argument));
-        }
-        return result;
+                apply.arguments.push_back(buildExpression(argument));
+        return makeExpression(call->getStart(), std::move(apply));
     }
 
-    // Binary rules alternate operands/operators; assignment recurses on the right.
+    // Binary rules alternate operands/operators; assignment recurses on the
+    // right.
     auto result =
         buildExpression(static_cast<Context*>(context->children.front()));
-    for (std::size_t index = 1; index < context->children.size(); index += 2) {
+    for (std::size_t i = 1; i < context->children.size(); i += 2) {
         auto* token =
-            static_cast<antlr4::tree::TerminalNode*>(context->children[index])
+            static_cast<antlr4::tree::TerminalNode*>(context->children[i])
                 ->getSymbol();
-        auto right = buildExpression(
-            static_cast<Context*>(context->children[index + 1]));
-        const auto kind = operatorOf(token);
-        if (kind != Operator::Assign && result->kind == ExpressionKind::Binary &&
-            result->operatorKind == kind) {
-            result->operands.push_back(std::move(right));
+        auto right =
+            buildExpression(static_cast<Context*>(context->children[i + 1]));
+        if (token->getType() == Parser::ASSIGN) {
+            result = makeExpression(
+                token, AssignExpr{std::move(result), std::move(right)});
         } else {
-            auto operation = makeExpression(ExpressionKind::Binary, token,
-                                            token->getText(), kind);
-            operation->operands.push_back(std::move(result));
-            operation->operands.push_back(std::move(right));
-            result = std::move(operation);
+            const auto kind = binaryOperatorOf(token);
+            if (auto* chain = std::get_if<ChainExpr>(&result->data);
+                chain && chain->operation == kind)
+                chain->rest.push_back(std::move(right));
+            else
+                result = makeExpression(
+                    token,
+                    ChainExpr{kind, std::move(result), std::move(right), {}});
         }
     }
     return result;
@@ -210,8 +208,7 @@ std::unique_ptr<Node> buildStatement(Parser::StatementContext* context) {
         auto result = makeNode<If>(branch);
         result->condition = buildExpression(branch->expr());
         result->thenBody = buildBlock(branch->block(0));
-        if (branch->ELSE())
-            result->elseBody = buildBlock(branch->block(1));
+        if (branch->ELSE()) result->elseBody = buildBlock(branch->block(1));
         return result;
     }
     if (auto* loop = context->whileStatement()) {

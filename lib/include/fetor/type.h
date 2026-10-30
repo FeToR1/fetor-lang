@@ -1,14 +1,17 @@
 #pragma once
 
 #include <cstddef>
+#include <stdexcept>
 #include <string>
+#include <utility>
+#include <variant>
 #include <vector>
 
 namespace fetor {
 
+// Builtins and the internal unknown state; custom types carry a name instead.
 enum class TypeKind {
-    Undefined,  // Internal state; not a type in the source language.
-    Custom,
+    Undefined,
     Bool,
     Byte,
     Int,
@@ -19,21 +22,53 @@ enum class TypeKind {
     String
 };
 
-struct Type {
-    TypeKind kind = TypeKind::Undefined;
-    std::string customName;
+inline const char* spelling(TypeKind kind) {
+    switch (kind) {
+        case TypeKind::Undefined:
+            return "<undefined>";
+        case TypeKind::Bool:
+            return "bool";
+        case TypeKind::Byte:
+            return "byte";
+        case TypeKind::Int:
+            return "int";
+        case TypeKind::UInt:
+            return "uint";
+        case TypeKind::Long:
+            return "long";
+        case TypeKind::ULong:
+            return "ulong";
+        case TypeKind::Char:
+            return "char";
+        case TypeKind::String:
+            return "string";
+    }
+    throw std::logic_error("Unexpected builtin type");
+}
+
+class Type {
+   public:
+    Type() = default;
+    explicit Type(TypeKind builtin) : base_(builtin) {}
+    explicit Type(std::string name) : base_(std::move(name)) {
+        if (std::get<std::string>(base_).empty())
+            throw std::invalid_argument("A custom type needs a name");
+    }
+
     std::vector<std::size_t> arrayRanks;  // int()(,) has ranks {1, 2}.
 
     bool isArray() const { return !arrayRanks.empty(); }
     bool isScalar(TypeKind expected) const {
-        return arrayRanks.empty() && kind != TypeKind::Undefined &&
-               kind == expected;
+        const auto* builtin = std::get_if<TypeKind>(&base_);
+        return !isArray() && builtin && expected != TypeKind::Undefined &&
+               *builtin == expected;
     }
     bool isIntegerScalar() const {
-        return arrayRanks.empty() &&
-               (kind == TypeKind::Byte || kind == TypeKind::Int ||
-                kind == TypeKind::UInt || kind == TypeKind::Long ||
-                kind == TypeKind::ULong);
+        const auto* builtin = std::get_if<TypeKind>(&base_);
+        return !isArray() && builtin &&
+               (*builtin == TypeKind::Byte || *builtin == TypeKind::Int ||
+                *builtin == TypeKind::UInt || *builtin == TypeKind::Long ||
+                *builtin == TypeKind::ULong);
     }
     // Only for array types: the outermost rank and the type after indexing it.
     std::size_t outerRank() const { return arrayRanks.back(); }
@@ -43,48 +78,19 @@ struct Type {
         return result;
     }
     bool operator==(const Type& other) const {
-        return kind == other.kind && arrayRanks == other.arrayRanks &&
-               (kind != TypeKind::Custom || customName == other.customName);
+        return base_ == other.base_ && arrayRanks == other.arrayRanks;
     }
     bool operator!=(const Type& other) const { return !(*this == other); }
     std::string toString() const {
-        std::string result;
-        switch (kind) {
-            case TypeKind::Undefined:
-                result = "<undefined>";
-                break;
-            case TypeKind::Custom:
-                result = customName;
-                break;
-            case TypeKind::Bool:
-                result = "bool";
-                break;
-            case TypeKind::Byte:
-                result = "byte";
-                break;
-            case TypeKind::Int:
-                result = "int";
-                break;
-            case TypeKind::UInt:
-                result = "uint";
-                break;
-            case TypeKind::Long:
-                result = "long";
-                break;
-            case TypeKind::ULong:
-                result = "ulong";
-                break;
-            case TypeKind::Char:
-                result = "char";
-                break;
-            case TypeKind::String:
-                result = "string";
-                break;
-        }
-        for (const auto dimension : arrayRanks)
-            result += '(' + std::string(dimension - 1, ',') + ')';
+        const auto* name = std::get_if<std::string>(&base_);
+        std::string result = name ? *name : spelling(std::get<TypeKind>(base_));
+        for (const auto rank : arrayRanks)
+            result += '(' + std::string(rank - 1, ',') + ')';
         return result;
     }
+
+   private:
+    std::variant<TypeKind, std::string> base_ = TypeKind::Undefined;
 };
 
 }  // namespace fetor

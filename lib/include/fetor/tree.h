@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "fetor/operator.h"
@@ -70,19 +71,78 @@ struct Block : Visitable<Block> {
     std::vector<std::unique_ptr<Node>> statements;
 };
 
-enum class ExpressionKind { Name, Literal, Unary, Binary, CallOrIndex };
+template <typename T>
+struct UnaryNode {
+    UnaryOperator operation;
+    std::unique_ptr<T> operand;
+};
+
+template <typename T>
+struct ChainNode {
+    BinaryOperator operation;
+    std::unique_ptr<T> first, second;
+    std::vector<std::unique_ptr<T>> rest;
+
+    template <typename Action>
+    void forEachTail(Action action) const {
+        action(*second);
+        for (const auto& operand : rest) action(*operand);
+    }
+};
+
+struct NameExpr {
+    std::string name;
+};
+struct LiteralExpr {
+    TypeKind type;
+    std::string spelling;
+};
+using UnaryExpr = UnaryNode<Expression>;
+using ChainExpr = ChainNode<Expression>;
+struct AssignExpr {
+    std::unique_ptr<Expression> target, value;
+};
+struct ApplyExpr {
+    std::unique_ptr<Expression> base;
+    std::vector<std::unique_ptr<Expression>> arguments;
+};
 
 struct Expression : Visitable<Expression> {
-    Expression(ExpressionKind kind, std::string value, SourceLocation location,
-               Operator operatorKind = Operator::None)
-        : Visitable(location), kind(kind), value(std::move(value)),
-          operatorKind(operatorKind) {}
-    ExpressionKind kind;
-    std::string value;  // Name, literal spelling or operator spelling for DOT.
-    Operator operatorKind;
-    TypeKind literalTypeKind = TypeKind::Undefined;  // Set by the frontend for literals.
-    std::vector<std::unique_ptr<Expression>> operands;
+    using Data = std::variant<NameExpr, LiteralExpr, UnaryExpr, ChainExpr,
+                              AssignExpr, ApplyExpr>;
+    Expression(SourceLocation location, Data data)
+        : Visitable(location), data(std::move(data)) {}
+    Data data;
 };
+
+template <typename Action>
+void forEachOperand(const NameExpr&, Action) {}
+template <typename Action>
+void forEachOperand(const LiteralExpr&, Action) {}
+template <typename T, typename Action>
+void forEachOperand(const UnaryNode<T>& unary, Action action) {
+    action(*unary.operand);
+}
+template <typename T, typename Action>
+void forEachOperand(const ChainNode<T>& chain, Action action) {
+    action(*chain.first);
+    chain.forEachTail(action);
+}
+template <typename Action>
+void forEachOperand(const AssignExpr& assignment, Action action) {
+    action(*assignment.target);
+    action(*assignment.value);
+}
+template <typename Action>
+void forEachOperand(const ApplyExpr& apply, Action action) {
+    action(*apply.base);
+    for (const auto& argument : apply.arguments) action(*argument);
+}
+template <typename Action>
+void forEachOperand(const Expression& expression, Action action) {
+    std::visit([&](const auto& node) { forEachOperand(node, action); },
+               expression.data);
+}
 
 // A block's final expression without ';' completes the enclosing function.
 struct Result : Visitable<Result> {

@@ -46,6 +46,25 @@ std::string functionText(const Function& function) {
     return label;
 }
 
+std::string label(const NameExpr& name) { return "name: " + name.name; }
+std::string label(const LocalOp& local) { return "name: " + local.name; }
+std::string label(const LiteralExpr& literal) { return "literal: " + literal.spelling; }
+std::string label(const LiteralOp& literal) { return "literal: " + literal.spelling; }
+std::string label(const AssignExpr&) { return "operator: ="; }
+std::string label(const AssignOp&) { return "operator: ="; }
+std::string label(const ApplyExpr&) { return "callOrIndexer"; }
+std::string label(const CallOp&) { return "call"; }
+std::string label(const IndexOp&) { return "index"; }
+std::string label(const DeclareOp&) { return "declare"; }
+template <typename T>
+std::string label(const UnaryNode<T>& unary) {
+    return std::string("unary: ") + spelling(unary.operation);
+}
+template <typename T>
+std::string label(const ChainNode<T>& chain) {
+    return std::string("operator: ") + spelling(chain.operation);
+}
+
 class DotWriter : public Visitor {
    public:
     explicit DotWriter(std::ostream& output) : output_(output) {}
@@ -57,32 +76,9 @@ class DotWriter : public Visitor {
     }
 
     std::size_t write(const Op& operation) {
-        const char* label = "operator";
-        switch (operation.kind) {
-            case OpKind::Declare: label = "declare"; break;
-            case OpKind::Name: label = "name"; break;
-            case OpKind::Literal: label = "literal"; break;
-            case OpKind::Unary: label = "unary"; break;
-            case OpKind::Binary: label = "operator"; break;
-            case OpKind::Call: label = "call"; break;
-            case OpKind::Index: label = "index"; break;
-        }
-        std::string text = label;
-        if (!operation.value.empty()) text += ": " + operation.value;
-        if (operation.type.has_value()) text += " as " + operation.type->toString();
-        const auto id = node(text);
-        for (std::size_t i = 0; i < operation.operands.size(); ++i) {
-            const auto child = write(*operation.operands[i]);
-            output_ << "  n" << id << " -> n" << child << " [label=\"";
-            if (operation.kind == OpKind::Call)
-                output_ << (i == 0 ? "callee" : "arg " + std::to_string(i));
-            else if (operation.kind == OpKind::Index)
-                output_ << (i == 0 ? "base" : "index " + std::to_string(i));
-            else
-                output_ << "operand " << i + 1;
-            output_ << "\"];\n";
-        }
-        return id;
+        return std::visit([&](const auto& node) {
+            return write(node, operation.type);
+        }, operation.data);
     }
 
     void visit(const Program& program) override {
@@ -133,27 +129,8 @@ class DotWriter : public Visitor {
     }
 
     void visit(const Expression& expression) override {
-        const char* label = "name";
-        switch (expression.kind) {
-            case ExpressionKind::Name:
-                break;
-            case ExpressionKind::Literal:
-                label = "literal";
-                break;
-            case ExpressionKind::Unary:
-                label = "unary";
-                break;
-            case ExpressionKind::Binary:
-                label = "operator";
-                break;
-            case ExpressionKind::CallOrIndex:
-                label = "callOrIndexer";
-                break;
-        }
-        const auto id =
-            node(std::string(label) +
-                 (expression.value.empty() ? "" : ": " + expression.value));
-        for (const auto& operand : expression.operands) edge(id, *operand);
+        const auto id = node(std::visit([](const auto& data) { return label(data); }, expression.data));
+        forEachOperand(expression, [&](const Expression& operand) { edge(id, operand); });
     }
 
    private:
@@ -166,14 +143,62 @@ class DotWriter : public Visitor {
         return id;
     }
 
+    void edge(std::size_t parent, std::size_t child,
+              const std::string& role) {
+        output_ << "  n" << parent << " -> n" << child;
+        if (!role.empty()) output_ << " [label=\"" << role << "\"]";
+        output_ << ";\n";
+    }
+
     void edge(std::size_t parent, const Node& child,
               const std::string& role = {}) {
         const auto id = nextId_;
         child.accept(*this);
-        output_ << "  n" << parent << " -> n" << id;
-        if (!role.empty()) output_ << " [label=\"" << role << "\"]";
-        output_ << ";\n";
+        edge(parent, id, role);
     }
+
+    void operand(std::size_t parent, const Op& child, const std::string& role) {
+        edge(parent, write(child), role);
+    }
+
+    template <typename T>
+    std::size_t write(const T& data, const Type& type) {
+        const auto id = node(label(data) + " as " + type.toString());
+        children(id, data, type);
+        return id;
+    }
+
+    void children(std::size_t, const LocalOp&, const Type&) {}
+    void children(std::size_t, const LiteralOp&, const Type&) {}
+    void children(std::size_t id, const DeclareOp& declaration, const Type& type) {
+        for (std::size_t i = 0; i < declaration.variables.size(); ++i)
+            edge(id, write(declaration.variables[i], type), "operand " + std::to_string(i + 1));
+    }
+    void children(std::size_t id, const UnaryOp& unary, const Type&) {
+        operand(id, *unary.operand, "operand 1");
+    }
+    void children(std::size_t id, const ChainOp& chain, const Type&) {
+        std::size_t i = 0;
+        forEachOperand(chain, [&](const Op& child) {
+            operand(id, child, "operand " + std::to_string(++i));
+        });
+    }
+    void children(std::size_t id, const IndexOp& index, const Type&) {
+        operand(id, *index.base, "base");
+        for (std::size_t i = 0; i < index.indices.size(); ++i)
+            operand(id, *index.indices[i], "index " + std::to_string(i + 1));
+    }
+    void children(std::size_t id, const AssignOp& assignment, const Type& type) {
+        const auto target = std::visit([&](const auto& place) { return write(place, type); }, assignment.target);
+        edge(id, target, "operand 1");
+        operand(id, *assignment.value, "operand 2");
+    }
+    void children(std::size_t id, const CallOp& call, const Type&) {
+        edge(id, node("name: " + call.function), "callee");
+        for (std::size_t i = 0; i < call.arguments.size(); ++i)
+            operand(id, *call.arguments[i], "arg " + std::to_string(i + 1));
+    }
+
 };
 
 }  // namespace

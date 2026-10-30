@@ -1,6 +1,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -22,33 +23,57 @@ void checkTypes() {
                                                 {"long", K::Long},
                                                 {"ulong", K::ULong},
                                                 {"char", K::Char},
-                                                {"string", K::String},
-                                                {"Custom", K::Custom},
-                                                {"Undefined", K::Custom}}) {
+                                                {"string", K::String}}) {
         auto parsed =
             fetor::parse("function identity(x as " + name + ") as " + name);
         require(parsed.tree && parsed.errors.empty(),
                 "Cannot parse type " + name);
         const auto& function = *parsed.tree->functions.at(0);
         require(!function.body, "A declaration must not acquire a body");
-        require(function.returnType.kind == kind &&
+        require(function.returnType.isScalar(kind) &&
                     function.returnType.toString() == name,
                 "Incorrect result type " + name);
-        require(function.parameters.at(0).type.kind == kind &&
+        require(function.parameters.at(0).type.isScalar(kind) &&
                     function.parameters.at(0).type.toString() == name,
                 "Incorrect parameter type " + name);
     }
 
+    for (const auto* name : {"Record", "Custom", "Undefined"}) {
+        auto parsed = fetor::parse(std::string("function identity(x as ") +
+                                   name + ") as " + name);
+        require(parsed.tree && parsed.errors.empty(),
+                "Cannot parse a named type");
+        require(parsed.tree->functions.at(0)->returnType ==
+                        fetor::Type{std::string(name)} &&
+                    parsed.tree->functions.at(0)->returnType.toString() == name,
+                "A named type must preserve its name");
+    }
+    require(
+        fetor::Type{"Undefined"} != fetor::Type{} &&
+            fetor::Type{"int"} != fetor::Type{K::Int} &&
+            fetor::Type{"Record"} != fetor::Type{"Other"},
+        "Named types must stay distinct from builtins and the unknown state");
+    bool rejected = false;
+    try {
+        fetor::Type empty{std::string{}};
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    require(rejected, "A named type must not have an empty name");
+    static_assert(!std::is_constructible_v<fetor::Type, K, std::string>);
+
     auto arrays = fetor::parse("function arrays(x as int()(,)) as string()");
     require(arrays.tree && arrays.errors.empty(), "Cannot parse array types");
     const auto& function = *arrays.tree->functions.at(0);
-    require(function.parameters.at(0).type.kind == fetor::TypeKind::Int &&
+    require(function.parameters.at(0).type.elementType().elementType().isScalar(
+                fetor::TypeKind::Int) &&
                 function.parameters.at(0).type.arrayRanks ==
                     std::vector<std::size_t>{1, 2},
             "Incorrect nested array parameter type");
-    require(function.returnType.kind == fetor::TypeKind::String &&
-                function.returnType.arrayRanks == std::vector<std::size_t>{1},
-            "Incorrect array result type");
+    require(
+        function.returnType.elementType().isScalar(fetor::TypeKind::String) &&
+            function.returnType.arrayRanks == std::vector<std::size_t>{1},
+        "Incorrect array result type");
 
     auto body = fetor::parse(
         "function choose(x as int, flag as bool) as int "
@@ -99,8 +124,10 @@ void checkLiteralKinds() {
                 "Cannot parse literal " + text);
         const auto* result = dynamic_cast<const fetor::Result*>(
             parsed.tree->functions.at(0)->body->statements.at(0).get());
-        require(result && result->value->literalTypeKind == kind,
-                "The frontend must classify literal " + text);
+        require(
+            result &&
+                std::get<fetor::LiteralExpr>(result->value->data).type == kind,
+            "The frontend must classify literal " + text);
     }
 }
 

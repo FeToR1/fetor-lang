@@ -2,6 +2,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -11,6 +12,12 @@
 #include "fetor/parse.h"
 
 namespace {
+
+static_assert(
+    !std::is_constructible_v<fetor::AssignOp::Target, fetor::LiteralOp>);
+static_assert(!std::is_constructible_v<fetor::AssignOp::Target, fetor::CallOp>);
+static_assert(
+    !std::is_convertible_v<fetor::BinaryOperator, fetor::UnaryOperator>);
 
 void require(bool condition, const std::string& message) {
     if (!condition) throw std::runtime_error(message);
@@ -107,16 +114,18 @@ void checkGuard() {
     const auto& graph = analysis.functions.at(0);
     const auto& branch =
         std::get<fetor::Branch>(graph.blocks.at(graph.entry).terminator);
-    require(returned(graph, branch.trueTarget).value->operands.at(0)->value ==
-                "early",
-            "A guard must return its own expression");
+    require(
+        std::get<fetor::CallOp>(returned(graph, branch.trueTarget).value->data)
+                .function == "early",
+        "A guard must return its own expression");
     const auto& continuation = std::get<fetor::Computation>(
         graph.blocks.at(branch.falseTarget).terminator);
-    require(
-        continuation.operation->operands.at(0)->value == "later" &&
-            returned(graph, continuation.target).value->operands.at(0)->value ==
-                "final",
-        "A false guard must execute the continuation");
+    require(std::get<fetor::CallOp>(continuation.operation->data).function ==
+                    "later" &&
+                std::get<fetor::CallOp>(
+                    returned(graph, continuation.target).value->data)
+                        .function == "final",
+            "A false guard must execute the continuation");
     require(count<fetor::Return>(graph) == 2 && count<fetor::Exit>(graph) == 0,
             "A complete guard must have two results and no valueless exit");
     for (const std::string callee : {"early", "later", "final"})
@@ -133,10 +142,11 @@ void checkBothBranches() {
     const auto& branch =
         std::get<fetor::Branch>(graph.blocks.at(graph.entry).terminator);
     require(
-        returned(graph, branch.trueTarget).value->operands.at(0)->value ==
-                "left" &&
-            returned(graph, branch.falseTarget).value->operands.at(0)->value ==
-                "right",
+        std::get<fetor::CallOp>(returned(graph, branch.trueTarget).value->data)
+                    .function == "left" &&
+            std::get<fetor::CallOp>(
+                returned(graph, branch.falseTarget).value->data)
+                    .function == "right",
         "Both branches must return directly");
     require(
         graph.blocks.size() == 3 && count<fetor::Return>(graph) == 2,
@@ -153,12 +163,18 @@ void checkBothBranches() {
         nestedGraph.blocks.at(nestedGraph.entry).terminator);
     const auto& inner = std::get<fetor::Branch>(
         nestedGraph.blocks.at(outer.trueTarget).terminator);
-    require(returned(nestedGraph, inner.trueTarget).value->value == "10" &&
-                returned(nestedGraph, inner.falseTarget).value->value == "20",
+    require(std::get<fetor::LiteralOp>(
+                returned(nestedGraph, inner.trueTarget).value->data)
+                        .spelling == "10" &&
+                std::get<fetor::LiteralOp>(
+                    returned(nestedGraph, inner.falseTarget).value->data)
+                        .spelling == "20",
             "Nested results must finish the function");
     const auto& work = std::get<fetor::Computation>(
         nestedGraph.blocks.at(outer.falseTarget).terminator);
-    require(returned(nestedGraph, work.target).value->value == "30",
+    require(std::get<fetor::LiteralOp>(
+                returned(nestedGraph, work.target).value->data)
+                    .spelling == "30",
             "A branch with only actions must reach the final result");
 }
 
@@ -170,10 +186,11 @@ void checkLoops() {
     const auto& branch =
         std::get<fetor::Branch>(graph.blocks.at(graph.entry).terminator);
     require(
-        returned(graph, branch.trueTarget).value->operands.at(0)->value ==
-                "inside" &&
-            returned(graph, branch.falseTarget).value->operands.at(0)->value ==
-                "after",
+        std::get<fetor::CallOp>(returned(graph, branch.trueTarget).value->data)
+                    .function == "inside" &&
+            std::get<fetor::CallOp>(
+                returned(graph, branch.falseTarget).value->data)
+                    .function == "after",
         "A while-body result must return, while a false condition falls "
         "through");
 
@@ -182,11 +199,11 @@ void checkLoops() {
             analyze("function f(flag as bool) as int do inside() loop " + kind +
                     " flag after() end function");
         const auto& doGraph = after.functions.at(0);
-        require(
-            doGraph.blocks.size() == 1 &&
-                returned(doGraph, doGraph.entry).value->operands.at(0)->value ==
-                    "inside",
-            "A do-body result must bypass the condition and continuation");
+        require(doGraph.blocks.size() == 1 &&
+                    std::get<fetor::CallOp>(
+                        returned(doGraph, doGraph.entry).value->data)
+                            .function == "inside",
+                "A do-body result must bypass the condition and continuation");
         require(after.callGraph.edges.count({"f", "after"}) == 0,
                 "A do-body result must make the following code unreachable");
     }
@@ -213,7 +230,9 @@ void checkDiscardAndDot() {
     auto value = analyze("function f() as int 42 end function");
     const auto& valueGraph = value.functions.at(0);
     require(valueGraph.blocks.size() == 1 &&
-                returned(valueGraph, valueGraph.entry).value->value == "42",
+                std::get<fetor::LiteralOp>(
+                    returned(valueGraph, valueGraph.entry).value->data)
+                        .spelling == "42",
             "A final expression must become a terminal result");
     std::ostringstream dot;
     fetor::writeDot(valueGraph, dot);
@@ -238,15 +257,47 @@ void checkFibonacci() {
                 "Recursive calls inside a result must enter the call graph");
         const auto& branch =
             std::get<fetor::Branch>(graph.blocks.at(graph.entry).terminator);
-        require(returned(graph, branch.trueTarget).value->value == "n",
+        require(std::get<fetor::LocalOp>(
+                    returned(graph, branch.trueTarget).value->data)
+                        .name == "n",
                 "Incorrect Fibonacci base case");
         const auto& sum = *returned(graph, branch.falseTarget).value;
-        require(sum.operatorKind == fetor::Operator::Add &&
-                    sum.operands.size() == 2 &&
-                    sum.operands[0]->kind == fetor::OpKind::Call &&
-                    sum.operands[1]->kind == fetor::OpKind::Call,
+        const auto& chain = std::get<fetor::ChainOp>(sum.data);
+        require(chain.operation == fetor::BinaryOperator::Add &&
+                    chain.rest.empty() &&
+                    std::holds_alternative<fetor::CallOp>(chain.first->data) &&
+                    std::holds_alternative<fetor::CallOp>(chain.second->data),
                 "The recursive result must keep both call expressions");
     }
+}
+
+void checkChain() {
+    auto analysis = analyze(
+        "function f(a as int, b as int, c as int) as int a + b + c end "
+        "function");
+    const auto& graph = analysis.functions.at(0);
+    const auto& chain =
+        std::get<fetor::ChainOp>(returned(graph, graph.entry).value->data);
+    require(
+        chain.operation == fetor::BinaryOperator::Add && chain.rest.size() == 1,
+        "An operation chain must keep all operands");
+    std::vector<fetor::LocalId> ids;
+    fetor::forEachOperand(
+        *returned(graph, graph.entry).value, [&](const fetor::Op& operand) {
+            ids.push_back(std::get<fetor::LocalOp>(operand.data).id);
+        });
+    require(ids == graph.parameterIds,
+            "Operand traversal must preserve source order");
+
+    auto grouped = analyze(
+        "function f(a as int, b as int, c as int) as int a + (b + c) end "
+        "function");
+    const auto& groupedGraph = grouped.functions.at(0);
+    const auto& outer = std::get<fetor::ChainOp>(
+        returned(groupedGraph, groupedGraph.entry).value->data);
+    require(outer.rest.empty() &&
+                std::holds_alternative<fetor::ChainOp>(outer.second->data),
+            "Parenthesized right operands must keep their grouping");
 }
 
 void checkAssignmentTree() {
@@ -255,16 +306,17 @@ void checkAssignmentTree() {
                             expression + " end function");
         const auto* output = dynamic_cast<const fetor::Result*>(
             parsed.tree->functions.at(0)->body->statements.at(0).get());
+        require(output && std::holds_alternative<fetor::AssignExpr>(
+                              output->value->data),
+                "Missing assignment result");
+        const auto& outer = std::get<fetor::AssignExpr>(output->value->data);
         require(
-            output && output->value->operatorKind == fetor::Operator::Assign,
-            "Missing assignment result");
-        const auto& outer = *output->value;
-        require(outer.operands.size() == 2 && outer.operands[0]->value == "a" &&
-                    outer.operands[1]->operatorKind == fetor::Operator::Assign,
-                "Assignment must associate to the right");
-        const auto& inner = *outer.operands[1];
-        require(inner.operands.size() == 2 && inner.operands[0]->value == "b" &&
-                    inner.operands[1]->value == "c",
+            std::get<fetor::NameExpr>(outer.target->data).name == "a" &&
+                std::holds_alternative<fetor::AssignExpr>(outer.value->data),
+            "Assignment must associate to the right");
+        const auto& inner = std::get<fetor::AssignExpr>(outer.value->data);
+        require(std::get<fetor::NameExpr>(inner.target->data).name == "b" &&
+                    std::get<fetor::NameExpr>(inner.value->data).name == "c",
                 "The right assignment must retain its own operands");
 
         auto analysis =
@@ -272,14 +324,15 @@ void checkAssignmentTree() {
                     expression + " end function");
         const auto& graph = analysis.functions.at(0);
         const auto& operation = *returned(graph, graph.entry).value;
+        const auto& outerAssignment = std::get<fetor::AssignOp>(operation.data);
+        const auto& innerAssignment =
+            std::get<fetor::AssignOp>(outerAssignment.value->data);
         require(graph.parameterIds.size() == 3 &&
-                    operation.operands.size() == 2 &&
-                    operation.operands[0]->localId == graph.parameterIds[0] &&
-                    operation.operands[1]->operatorKind ==
-                        fetor::Operator::Assign &&
-                    operation.operands[1]->operands[0]->localId ==
+                    std::get<fetor::LocalOp>(outerAssignment.target).id ==
+                        graph.parameterIds[0] &&
+                    std::get<fetor::LocalOp>(innerAssignment.target).id ==
                         graph.parameterIds[1] &&
-                    operation.operands[1]->operands[1]->localId ==
+                    std::get<fetor::LocalOp>(innerAssignment.value->data).id ==
                         graph.parameterIds[2],
                 "The operation tree must keep assignment order and variable "
                 "bindings");
@@ -290,11 +343,10 @@ void checkAssignmentTree() {
         "function");
     const auto& output = dynamic_cast<const fetor::Result&>(
         *grouped.tree->functions.at(0)->body->statements.at(0));
-    require(
-        output.value->operands.size() == 2 &&
-            output.value->operands[0]->operatorKind == fetor::Operator::Assign,
-        "Parentheses on the left must not be flattened into an assignment "
-        "chain");
+    require(std::holds_alternative<fetor::AssignExpr>(
+                std::get<fetor::AssignExpr>(output.value->data).target->data),
+            "Parentheses on the left must not be flattened into an assignment "
+            "chain");
 }
 
 void checkLineBoundaries() {
@@ -327,18 +379,20 @@ void checkLineBoundaries() {
                     body.statements[1].get());
                 require(
                     loop &&
-                        loop->condition->kind == fetor::ExpressionKind::Name &&
-                        loop->condition->value == "flag",
+                        std::get<fetor::NameExpr>(loop->condition->data).name ==
+                            "flag",
                     "The following expression must not enter the loop "
                     "condition");
-                require(output &&
-                            output->location.line >
-                                loop->condition->location.line &&
-                            output->value->operatorKind ==
-                                (value == "+1" ? fetor::Operator::Positive
-                                               : fetor::Operator::Negative),
-                        "The following line must retain its unary result "
-                        "expression");
+                require(
+                    output &&
+                        output->location.line >
+                            loop->condition->location.line &&
+                        std::get<fetor::UnaryExpr>(output->value->data)
+                                .operation ==
+                            (value == "+1" ? fetor::UnaryOperator::Positive
+                                           : fetor::UnaryOperator::Negative),
+                    "The following line must retain its unary result "
+                    "expression");
                 auto analysis = analyze(source);
                 require(count<fetor::Return>(analysis.functions.at(0)) == 1 &&
                             count<fetor::Exit>(analysis.functions.at(0)) == 0,
@@ -398,6 +452,7 @@ int main() {
         checkLoops();
         checkDiscardAndDot();
         checkFibonacci();
+        checkChain();
         checkAssignmentTree();
         checkLineBoundaries();
     } catch (const std::exception& error) {

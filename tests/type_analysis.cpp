@@ -235,14 +235,15 @@ void checkTypedOperations() {
     const auto& graph = result.functions.at(0);
     const auto& value =
         *std::get<fetor::Return>(graph.blocks.at(graph.entry).terminator).value;
-    require(value.kind == fetor::OpKind::Index && value.type &&
-                value.type->isScalar(fetor::TypeKind::Int),
+    const auto& index = std::get<fetor::IndexOp>(value.data);
+    require(value.type.isScalar(fetor::TypeKind::Int),
             "An index result must carry its element type");
-    const auto& call = *value.operands.at(0);
-    require(call.kind == fetor::OpKind::Call && call.type &&
-                call.type->arrayRanks == std::vector<std::size_t>{1},
+    const auto& call = *index.base;
+    require(call.type.arrayRanks == std::vector<std::size_t>{1},
             "A function call must carry its declared array result type");
-    require(!call.operands.at(0)->type, "A function name is not a typed value");
+    const auto& invocation = std::get<fetor::CallOp>(call.data);
+    require(invocation.function == "get" && invocation.arguments.empty(),
+            "A call must name its function without an untyped value node");
     require(result.callGraph.edges.count({"f", "get"}) == 1,
             "Calls nested inside index results must enter the call graph");
 }
@@ -272,7 +273,8 @@ void checkUndefinedLiteral() {
     auto* result = dynamic_cast<fetor::Result*>(
         source.tree->functions.at(0)->body->statements.at(0).get());
     require(result != nullptr, "Missing result expression");
-    result->value->literalTypeKind = fetor::TypeKind::Undefined;
+    std::get<fetor::LiteralExpr>(result->value->data).type =
+        fetor::TypeKind::Undefined;
     std::vector<fetor::SourceFile> files;
     files.push_back(std::move(source));
     const auto analysis = fetor::analyze(std::move(files));

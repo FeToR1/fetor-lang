@@ -87,8 +87,15 @@ class InitializationChecker {
     std::unordered_set<const Op*> reported_;
 
     void collect(const Op& operation) {
-        if (operation.localId) universe_.insert(*operation.localId);
-        for (const auto& operand : operation.operands) collect(*operand);
+        if (const auto* local = std::get_if<LocalOp>(&operation.data))
+            universe_.insert(local->id);
+        if (const auto* declaration = std::get_if<DeclareOp>(&operation.data))
+            for (const auto& local : declaration->variables)
+                universe_.insert(local.id);
+        if (const auto* assignment = std::get_if<AssignOp>(&operation.data))
+            if (const auto* local = std::get_if<LocalOp>(&assignment->target))
+                universe_.insert(local->id);
+        forEachOperand(operation, [&](const Op& operand) { collect(operand); });
     }
     State input(BlockId id) const {
         if (id == graph_.entry) return parameters_;
@@ -111,56 +118,61 @@ class InitializationChecker {
         }
         return {state, state};
     }
-    State store(const Op& target, State state) {
-        if (target.kind == OpKind::Name) {
-            state.insert(*target.localId);
+    State store(const AssignOp::Target& target, State state) {
+        if (const auto* local = std::get_if<LocalOp>(&target)) {
+            state.insert(local->id);
             return state;
         }
         // An array element's address reads the array and evaluates its indices.
-        return evaluate(target, std::move(state)).after();
+        forEachOperand(std::get<IndexOp>(target), [&](const Op& operand) {
+            state = evaluate(operand, std::move(state)).after();
+        });
+        return state;
     }
     Flow evaluate(const Op& operation, State state) {
-        if (operation.kind == OpKind::Declare) {
+        if (const auto* declaration = std::get_if<DeclareOp>(&operation.data)) {
             // A declaration starts a fresh local lifetime on every loop
             // iteration.
-            for (const auto& name : operation.operands)
-                state.erase(*name->localId);
-        } else if (operation.kind == OpKind::Name) {
-            if (reporting_ && operation.localId &&
-                !state.count(*operation.localId) &&
+            for (const auto& local : declaration->variables)
+                state.erase(local.id);
+        } else if (const auto* local = std::get_if<LocalOp>(&operation.data)) {
+            if (reporting_ && !state.count(local->id) &&
                 reported_.insert(&operation).second)
                 errors_.push_back({graph_.sourceName, operation.location,
-                                   "Variable '" + operation.value +
+                                   "Variable '" + local->name +
                                        "' may be read before initialization"});
-        } else if (operation.operatorKind == Operator::Assign) {
-            auto rhs = evaluate(*operation.operands.at(1), std::move(state));
-            const auto& target = *operation.operands.at(0);
-            return {store(target, std::move(rhs.whenTrue)),
-                    store(target, std::move(rhs.whenFalse))};
-        } else if (operation.operatorKind == Operator::Not) {
-            auto flow = evaluate(*operation.operands.at(0), std::move(state));
+        } else if (const auto* assignment =
+                       std::get_if<AssignOp>(&operation.data)) {
+            auto rhs = evaluate(*assignment->value, std::move(state));
+            return {store(assignment->target, std::move(rhs.whenTrue)),
+                    store(assignment->target, std::move(rhs.whenFalse))};
+        } else if (const auto* unary = std::get_if<UnaryOp>(&operation.data);
+                   unary && unary->operation == UnaryOperator::Not) {
+            auto flow = evaluate(*unary->operand, std::move(state));
             return {std::move(flow.whenFalse), std::move(flow.whenTrue)};
-        } else if (operation.operatorKind == Operator::And ||
-                   operation.operatorKind == Operator::Or) {
-            auto flow = evaluate(*operation.operands.at(0), std::move(state));
-            for (std::size_t i = 1; i < operation.operands.size(); ++i) {
+        } else if (const auto* chain = std::get_if<ChainOp>(&operation.data);
+                   chain && (chain->operation == BinaryOperator::And ||
+                             chain->operation == BinaryOperator::Or)) {
+            auto flow = evaluate(*chain->first, std::move(state));
+            auto combine = [&](const Op& operand) {
                 const bool conjunction =
-                    operation.operatorKind == Operator::And;
-                auto rhs =
-                    evaluate(*operation.operands[i],
-                             conjunction ? flow.whenTrue : flow.whenFalse);
+                    chain->operation == BinaryOperator::And;
+                auto rhs = evaluate(
+                    operand, conjunction ? flow.whenTrue : flow.whenFalse);
                 flow = conjunction
                            ? Flow{std::move(rhs.whenTrue),
                                   intersect(flow.whenFalse, rhs.whenFalse)}
                            : Flow{intersect(flow.whenTrue, rhs.whenTrue),
                                   std::move(rhs.whenFalse)};
-            }
+            };
+            chain->forEachTail(combine);
             return flow;
         } else {
             // Ordinary operands, call arguments, and index operands run left to
             // right.
-            for (const auto& operand : operation.operands)
-                state = evaluate(*operand, std::move(state)).after();
+            forEachOperand(operation, [&](const Op& operand) {
+                state = evaluate(operand, std::move(state)).after();
+            });
         }
         return {state, state};
     }

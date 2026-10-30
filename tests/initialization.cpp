@@ -148,10 +148,9 @@ void checkDiagnosticAndRecovery() {
 }
 
 std::unique_ptr<fetor::Op> variable(fetor::LocalId id) {
-    auto result = std::make_unique<fetor::Op>(
-        fetor::OpKind::Name, fetor::SourceLocation{1, 0}, "value");
-    result->localId = id;
-    return result;
+    return std::make_unique<fetor::Op>(fetor::SourceLocation{1, 0},
+                                       fetor::Type{fetor::TypeKind::Int},
+                                       fetor::LocalOp{id, "value"});
 }
 
 void checkCfgBoundary() {
@@ -172,17 +171,17 @@ void checkCfgBoundary() {
 
     fetor::FunctionCFG graph;
     graph.sourceName = "uncompacted.fed";
-    auto assignment = std::make_unique<fetor::Op>(fetor::OpKind::Binary,
-                                                  fetor::SourceLocation{1, 0},
-                                                  "=", fetor::Operator::Assign);
-    assignment->operands.push_back(variable(91));
-    assignment->operands.push_back(std::make_unique<fetor::Op>(
-        fetor::OpKind::Literal, fetor::SourceLocation{1, 0}, "1"));
+    const auto type = fetor::Type{fetor::TypeKind::Int};
+    const auto location = fetor::SourceLocation{1, 0};
+    auto assignment = std::make_unique<fetor::Op>(
+        location, type,
+        fetor::AssignOp{fetor::LocalOp{91, "value"},
+                        std::make_unique<fetor::Op>(location, type,
+                                                    fetor::LiteralOp{"1"})});
     graph.blocks.push_back({fetor::Computation{std::move(assignment), 2}});
     // A dead predecessor must not remove a fact established on the live path.
-    auto declaration = std::make_unique<fetor::Op>(fetor::OpKind::Declare,
-                                                   fetor::SourceLocation{1, 0});
-    declaration->operands.push_back(variable(91));
+    auto declaration = std::make_unique<fetor::Op>(
+        location, type, fetor::DeclareOp{{fetor::LocalOp{91, "value"}}});
     graph.blocks.push_back({fetor::Computation{std::move(declaration), 2}});
     graph.blocks.push_back({fetor::Return{variable(91)}});
     errors.clear();
