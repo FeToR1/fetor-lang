@@ -218,7 +218,7 @@ void checkDiscardAndDot() {
     std::ostringstream dot;
     fetor::writeDot(valueGraph, dot);
     require(dot.str().find("literal: 42") != std::string::npos &&
-                dot.str().find("-> exit [penwidth=2, label=\"result\"]") !=
+                dot.str().find("-> exit [penwidth=2, label=\"return\"]") !=
                     std::string::npos,
             "CFG DOT must show the returned expression and function exit");
 }

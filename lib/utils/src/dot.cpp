@@ -215,7 +215,7 @@ void writeDot(const FunctionCFG& graph, std::ostream& output) {
         else if (const auto* branch = std::get_if<Branch>(&block.terminator))
             operation(*branch->condition, "condition");
         else if (const auto* result = std::get_if<Return>(&block.terminator))
-            operation(*result->value, "result");
+            operation(*result->value, "value");
         output << "  }\n";
 
         auto transition = [&](const std::string& target,
@@ -232,7 +232,7 @@ void writeDot(const FunctionCFG& graph, std::ostream& output) {
             transition(targetName(branch->trueTarget), "true");
             transition(targetName(branch->falseTarget), "false");
         } else {
-            transition("exit", "result");
+            transition("exit", "return");
         }
     }
     output << "}\n";
