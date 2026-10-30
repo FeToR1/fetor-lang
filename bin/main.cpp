@@ -15,11 +15,13 @@
 namespace {
 namespace fs = std::filesystem;
 
-constexpr const char* usage = "Usage: fetor [-o directory] <input.fed>...\n";
+constexpr const char* usage =
+    "Usage: fetor [--ast] [-o directory] <input.fed>...\n";
 
 struct Options {
     std::vector<fs::path> inputs;
     fs::path outputDirectory;
+    bool ast = false;
 };
 
 Options parseArguments(int argc, char* argv[]) {
@@ -29,6 +31,8 @@ Options parseArguments(int argc, char* argv[]) {
         const std::string argument = argv[i];
         if (!positional && argument == "--") {
             positional = true;
+        } else if (!positional && argument == "--ast") {
+            options.ast = true;
         } else if (!positional && argument == "-o") {
             if (++i == argc || std::string(argv[i]).empty())
                 throw std::runtime_error("-o requires an output directory");
@@ -87,7 +91,10 @@ void printErrors(const std::vector<fetor::AnalysisError>& errors) {
 }
 
 template <typename Graph>
-void writeGraph(const Graph& graph, const fs::path& path) {
+void writeGraph(const Graph& graph, const fs::path& path,
+                std::set<fs::path>& outputs) {
+    if (!outputs.insert(fs::absolute(path).lexically_normal()).second)
+        throw std::runtime_error("Output name collision: " + path.string());
     std::ofstream output(path);
     if (!output)
         throw std::runtime_error("Cannot open output file: " + path.string());
@@ -95,6 +102,28 @@ void writeGraph(const Graph& graph, const fs::path& path) {
     output.close();
     if (!output)
         throw std::runtime_error("Cannot write output file: " + path.string());
+}
+
+fs::path outputPath(const fs::path& source, const fs::path& directory,
+                    const std::string& suffix) {
+    return (directory.empty() ? source.parent_path() : directory) /
+           (source.filename().string() + suffix);
+}
+
+bool writeAsts(const std::vector<fetor::SourceFile>& files,
+               const fs::path& directory) {
+    bool success = true;
+    std::set<fs::path> outputs;
+    for (const auto& file : files) {
+        try {
+            writeGraph(*file.tree, outputPath(file.name, directory, ".ast.dot"),
+                       outputs);
+        } catch (const std::exception& error) {
+            std::cerr << error.what() << '\n';
+            success = false;
+        }
+    }
+    return success;
 }
 
 fs::path callGraphPath(const fetor::AnalysisResult& analysis,
@@ -113,16 +142,10 @@ bool writeGraphs(const fetor::AnalysisResult& analysis,
     std::set<fs::path> outputs;
     for (const auto& graph : analysis.functions) {
         try {
-            const fs::path source = graph.sourceName;
-            const auto directory = outputDirectory.empty()
-                                       ? source.parent_path()
-                                       : outputDirectory;
-            const auto path = directory / (source.filename().string() + "." +
-                                           graph.function->name + ".dot");
-            if (!outputs.insert(fs::absolute(path).lexically_normal()).second)
-                throw std::runtime_error("Output name collision: " +
-                                         path.string());
-            writeGraph(graph, path);
+            writeGraph(graph,
+                       outputPath(graph.sourceName, outputDirectory,
+                                  "." + graph.function->name + ".dot"),
+                       outputs);
         } catch (const std::exception& error) {
             std::cerr << error.what() << '\n';
             success = false;
@@ -131,7 +154,7 @@ bool writeGraphs(const fetor::AnalysisResult& analysis,
     if (!analysis.files.empty()) {
         try {
             writeGraph(analysis.callGraph,
-                       callGraphPath(analysis, outputDirectory));
+                       callGraphPath(analysis, outputDirectory), outputs);
         } catch (const std::exception& error) {
             std::cerr << error.what() << '\n';
             success = false;
@@ -158,6 +181,11 @@ int main(int argc, char* argv[]) {
             fs::create_directories(options.outputDirectory);
 
         auto input = readFiles(options.inputs);
+        if (options.ast) {
+            const bool written =
+                writeAsts(input.files, options.outputDirectory);
+            return input.success && written ? 0 : 1;
+        }
         auto analysis = fetor::analyze(std::move(input.files));
         printErrors(analysis.errors);
         const bool written = writeGraphs(analysis, options.outputDirectory);

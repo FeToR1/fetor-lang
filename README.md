@@ -105,6 +105,43 @@ PNG: `python scripts/rebuild_graphs.py --format png`.
 
 `fetor::parse(строка)` возвращает AST и список ошибок с положением в исходном тексте. При ошибках дерево отсутствует.
 
-CLI: `fetor [-o directory] <input.fed>...`. Можно передать несколько исходников; `-o` задаёт общую выходную директорию, которая создаётся при необходимости. Без `-o` DOT сохраняются рядом с соответствующими исходниками. Имя результата — `sourceName.functionName.dot`, где `sourceName` включает расширение исходника: например, `all.fed.main.dot`. Объявления функций без тела не создают графов. Ошибки выводятся в `stderr`, код завершения при ошибках — 1; корректные файлы и функции продолжают обрабатываться. При совпадении выходных имён программа сообщает ошибку, сохраняя первый результат. `--help` показывает справку, `--` завершает разбор опций.
+Сохранить AST файла без семантического анализа:
+
+```powershell
+.\build\bin\fetor.exe --ast -o build/ast examples/fibonacci.fed
+```
+
+Результат — `build/ast/fibonacci.fed.ast.dot`. В режиме `--ast` сохраняется одно дерево на исходный файл, включая все его функции; CFG и граф вызовов не выводятся.
+
+CLI: `fetor [--ast] [-o directory] <input.fed>...`. Можно передать несколько исходников; `-o` задаёт общую выходную директорию, которая создаётся при необходимости. Без `-o` DOT сохраняются рядом с соответствующими исходниками. По умолчанию выводятся CFG с именами `sourceName.functionName.dot`, где `sourceName` включает расширение исходника: например, `all.fed.main.dot`. Объявления функций без тела не создают CFG. Ошибки выводятся в `stderr`, код завершения при ошибках — 1; корректные файлы и функции продолжают обрабатываться. При совпадении выходных имён программа сообщает ошибку, сохраняя первый результат. `--help` показывает справку, `--` завершает разбор опций.
 
 Дополнительно сохраняется `calls.dot` для всех разобранных файлов. С `-o` он размещается в указанной директории, без `-o` — рядом с файлом, содержащим определение `main`; если `main` отсутствует, рядом с первым успешно разобранным файлом. При ошибках граф включает вызовы только из функций с построенным CFG.
+
+## Виртуальная машина
+
+Первый исполняемый пример находится в `vm/fetor.target.pdsl` и `vm/examples/add.asm`. Архитектура `Fetor` содержит банки `Code`, `Constants`, `Data` с 8-битными ячейками и порядком байтов big-endian. `IP` хранит адрес инструкции, `FP` — базу текущих слотов в `Data`; операнды задают 16-битные смещения от `FP`. Скрытый регистр `IO` служит для вывода байтов.
+
+Пока реализованы `ldc64`, `add64`, `udiv64`, `urem64`, `out8`, `hlt`. Арифметика трёхадресная, значения занимают 8 байт; `out8` выводит младший байт значения. Это начальный набор инструкций ВМ, а не решение о размерах типов исходного языка. Вызовы функций, кадры вызовов и генератор кода из CFG будут добавлены отдельно.
+
+Листинг вычисляет `20 + 22`, переводит результат в две десятичные цифры и печатает `42` с переводом строки. Собрать и запустить его через установленный RemoteTasks можно из PowerShell:
+
+```powershell
+$auth = Get-Content .local/remotetasks.json -Raw | ConvertFrom-Json
+$env:Portable_RemoteTasks_Manager_Login = [string]$auth.login
+$env:Portable_RemoteTasks_Manager_Password = [string]$auth.password
+$rt = '.tools/RemoteTasks/Portable.RemoteTasks.Manager.exe'
+$connection = @('-sslcfg', '.tools/RemoteTasks/ssl-cfg.yaml', '-sslv', 'Tls12')
+
+& $rt @connection -w -id -q -s Assemble definitionFile vm/fetor.target.pdsl archName Fetor asmListing vm/examples/add.asm
+```
+
+Скопировать идентификатор завершённого задания из вывода, скачать бинарный модуль и выполнить его:
+
+```powershell
+$assemblyId = Read-Host 'ID задания Assemble'
+New-Item -ItemType Directory -Path build/vm -Force | Out-Null
+& $rt @connection -q -g $assemblyId -r out.ptptb -o build/vm/add.ptptb
+& $rt @connection -il -q -w -s ExecuteBinaryWithInteractiveInput definitionFile vm/fetor.target.pdsl archName Fetor binaryFileToRun build/vm/add.ptptb codeRamBankName Code ipRegStorageName IP finishMnemonicName hlt stdinRegStName IO stdoutRegStName IO
+```
+
+Для отладчика из `.vscode/launch.example.json` используются те же имя архитектуры `Fetor`, банк кода `Code`, регистр `IP` и завершающая мнемоника `hlt`.
