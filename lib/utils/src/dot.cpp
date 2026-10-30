@@ -48,8 +48,12 @@ std::string functionText(const Function& function) {
 
 std::string label(const NameExpr& name) { return "name: " + name.name; }
 std::string label(const LocalOp& local) { return "name: " + local.name; }
-std::string label(const LiteralExpr& literal) { return "literal: " + literal.spelling; }
-std::string label(const LiteralOp& literal) { return "literal: " + literal.spelling; }
+std::string label(const LiteralExpr& literal) {
+    return "literal: " + literal.spelling;
+}
+std::string label(const LiteralOp& literal) {
+    return "literal: " + literal.spelling;
+}
 std::string label(const AssignExpr&) { return "operator: ="; }
 std::string label(const AssignOp&) { return "operator: ="; }
 std::string label(const ApplyExpr&) { return "callOrIndexer"; }
@@ -76,9 +80,9 @@ class DotWriter : public Visitor {
     }
 
     std::size_t write(const Op& operation) {
-        return std::visit([&](const auto& node) {
-            return write(node, operation.type);
-        }, operation.data);
+        return std::visit(
+            [&](const auto& node) { return write(node, operation.type); },
+            operation.data);
     }
 
     void visit(const Program& program) override {
@@ -129,8 +133,10 @@ class DotWriter : public Visitor {
     }
 
     void visit(const Expression& expression) override {
-        const auto id = node(std::visit([](const auto& data) { return label(data); }, expression.data));
-        forEachOperand(expression, [&](const Expression& operand) { edge(id, operand); });
+        const auto id = node(std::visit(
+            [](const auto& data) { return label(data); }, expression.data));
+        forEachOperand(expression,
+                       [&](const Expression& operand) { edge(id, operand); });
     }
 
    private:
@@ -143,8 +149,7 @@ class DotWriter : public Visitor {
         return id;
     }
 
-    void edge(std::size_t parent, std::size_t child,
-              const std::string& role) {
+    void edge(std::size_t parent, std::size_t child, const std::string& role) {
         output_ << "  n" << parent << " -> n" << child;
         if (!role.empty()) output_ << " [label=\"" << role << "\"]";
         output_ << ";\n";
@@ -170,9 +175,11 @@ class DotWriter : public Visitor {
 
     void children(std::size_t, const LocalOp&, const Type&) {}
     void children(std::size_t, const LiteralOp&, const Type&) {}
-    void children(std::size_t id, const DeclareOp& declaration, const Type& type) {
+    void children(std::size_t id, const DeclareOp& declaration,
+                  const Type& type) {
         for (std::size_t i = 0; i < declaration.variables.size(); ++i)
-            edge(id, write(declaration.variables[i], type), "operand " + std::to_string(i + 1));
+            edge(id, write(declaration.variables[i], type),
+                 "operand " + std::to_string(i + 1));
     }
     void children(std::size_t id, const UnaryOp& unary, const Type&) {
         operand(id, *unary.operand, "operand 1");
@@ -188,8 +195,11 @@ class DotWriter : public Visitor {
         for (std::size_t i = 0; i < index.indices.size(); ++i)
             operand(id, *index.indices[i], "index " + std::to_string(i + 1));
     }
-    void children(std::size_t id, const AssignOp& assignment, const Type& type) {
-        const auto target = std::visit([&](const auto& place) { return write(place, type); }, assignment.target);
+    void children(std::size_t id, const AssignOp& assignment,
+                  const Type& type) {
+        const auto target =
+            std::visit([&](const auto& place) { return write(place, type); },
+                       assignment.target);
         edge(id, target, "operand 1");
         operand(id, *assignment.value, "operand 2");
     }
@@ -198,7 +208,6 @@ class DotWriter : public Visitor {
         for (std::size_t i = 0; i < call.arguments.size(); ++i)
             operand(id, *call.arguments[i], "arg " + std::to_string(i + 1));
     }
-
 };
 
 }  // namespace
@@ -213,7 +222,8 @@ void writeDot(const Node& tree, std::ostream& output) {
 void writeDot(const FunctionCFG& graph, std::ostream& output) {
     auto targetName = [&](BlockId id) {
         return std::holds_alternative<Exit>(graph.blocks[id].terminator)
-                   ? std::string("exit") : "b" + std::to_string(id);
+                   ? std::string("exit")
+                   : "b" + std::to_string(id);
     };
     output << "digraph FETOR_CFG {\n"
            << "  graph [label=\""
@@ -235,7 +245,8 @@ void writeDot(const FunctionCFG& graph, std::ostream& output) {
                    << " [style=dashed, arrowhead=none, label=\"" << role
                    << "\"];\n";
         };
-        if (const auto* computation = std::get_if<Computation>(&block.terminator))
+        if (const auto* computation =
+                std::get_if<Computation>(&block.terminator))
             operation(*computation->operation, "operation");
         else if (const auto* branch = std::get_if<Branch>(&block.terminator))
             operation(*branch->condition, "condition");
@@ -248,7 +259,8 @@ void writeDot(const FunctionCFG& graph, std::ostream& output) {
             output << "  b" << id << " -> " << target
                    << " [penwidth=2, label=\"" << label << "\"];\n";
         };
-        if (const auto* computation = std::get_if<Computation>(&block.terminator)) {
+        if (const auto* computation =
+                std::get_if<Computation>(&block.terminator)) {
             transition(targetName(computation->target));
         } else if (const auto* jump = std::get_if<Jump>(&block.terminator)) {
             transition(targetName(jump->target));

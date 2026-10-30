@@ -23,7 +23,9 @@ fetor::AnalysisResult analyzeBody(const std::string& body) {
     std::vector<fetor::SourceFile> files;
     files.push_back(parse("paths.fed", "function f(flag as bool) as int " +
                                            body + " end function"));
-    files.push_back(parse("externals.fed", "function work() as int function unreachable() as int"));
+    files.push_back(
+        parse("externals.fed",
+              "function work() as int function unreachable() as int"));
     return fetor::analyze(std::move(files));
 }
 

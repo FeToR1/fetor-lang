@@ -10,7 +10,8 @@
 namespace fetor {
 namespace {
 
-// Remove unreachable continuations after break/results and number reachable blocks.
+// Remove unreachable continuations after break/results and number reachable
+// blocks.
 void compact(FunctionCFG& graph) {
     auto order = detail::reachableBlocks(graph);
     std::stable_partition(order.begin(), order.end(), [&](BlockId id) {
@@ -21,8 +22,8 @@ void compact(FunctionCFG& graph) {
     std::vector<BasicBlock> blocks;
     for (const auto id : order) {
         auto block = std::move(graph.blocks[id]);
-        detail::forEachTarget(block,
-                              [&](BlockId& target, bool) { target = ids[target]; });
+        detail::forEachTarget(
+            block, [&](BlockId& target, bool) { target = ids[target]; });
         blocks.push_back(std::move(block));
     }
     graph.entry = ids[graph.entry];
@@ -69,8 +70,10 @@ class CFGBuilder : public Visitor {
         const auto afterBlock = next_;
         const auto thenBlock = build(branch.thenBody, afterBlock);
         const auto elseBlock = branch.elseBody.has_value()
-                                   ? build(*branch.elseBody, afterBlock) : afterBlock;
-        next_ = addBlock(Branch{ops_.build(*branch.condition), thenBlock, elseBlock});
+                                   ? build(*branch.elseBody, afterBlock)
+                                   : afterBlock;
+        next_ = addBlock(
+            Branch{ops_.build(*branch.condition), thenBlock, elseBlock});
     }
 
     void visit(const Loop& loop) override {
@@ -146,13 +149,14 @@ AnalysisResult analyze(std::vector<SourceFile> files) {
             graph.parameterIds = types.parameterIds.at(function.get());
             // compact() leaves only blocks reachable from the function entry.
             const bool missingResult = std::any_of(
-                graph.blocks.begin(), graph.blocks.end(), [](const BasicBlock& block) {
+                graph.blocks.begin(), graph.blocks.end(),
+                [](const BasicBlock& block) {
                     return std::holds_alternative<Exit>(block.terminator);
                 });
             if (missingResult) {
-                result.errors.push_back(
-                    {file.name, function->location,
-                     "Function '" + function->name + "' may finish without a result"});
+                result.errors.push_back({file.name, function->location,
+                                         "Function '" + function->name +
+                                             "' may finish without a result"});
                 continue;
             }
             detail::checkInitialization(graph, result.errors);

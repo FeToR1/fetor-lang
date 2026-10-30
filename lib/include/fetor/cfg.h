@@ -37,14 +37,16 @@ struct Branch {
 };
 
 struct BasicBlock {
-    // Return evaluates a result and has no successor; Exit is valueless fallthrough.
+    // Return evaluates a result and has no successor; Exit is valueless
+    // fallthrough.
     std::variant<Exit, Computation, Jump, Branch, Return> terminator;
 };
 
 struct FunctionCFG {
     std::string sourceName;
     const Function* function = nullptr;  // Name and signature from the AST.
-    std::vector<LocalId> parameterIds;  // Explicit bindings, in signature order.
+    std::vector<LocalId>
+        parameterIds;  // Explicit bindings, in signature order.
     std::vector<BasicBlock> blocks;
     BlockId entry = 0;
 };
