@@ -92,10 +92,11 @@ void checkGrouping() {
 
 void checkConstants() {
     const auto repeated = expression("42 + 0x2a + 0B101010");
-    require(repeated.constants.size() == 1 && repeated.constants[0].value == 42,
+    require(repeated.constants.size() == 1 &&
+                std::get<std::uint64_t>(repeated.constants[0].value) == 42,
             "Equivalent constants must share a pool entry");
     const auto literal = expression("0XFFFFFFFFFFFFFFFF");
-    require(literal.constants.at(0).value ==
+    require(std::get<std::uint64_t>(literal.constants.at(0).value) ==
                     std::numeric_limits<std::uint64_t>::max() &&
                 literal.data.empty(),
             "A full 64-bit VM constant needs neither truncation nor a "
@@ -123,13 +124,12 @@ void checkConstants() {
 
 void checkStageBoundary() {
     rejects("function main() as int 2 * 3 end function", "only addition");
-    rejects("function main() as int -1 end function", "Unsupported expression");
+    rejects("function main() as int !true; 0 end function",
+            "Unsupported unary operator");
     rejects("function work() as int function main() as int work() end function",
             "Unsupported expression");
-    rejects("function main() as int dim x as int x = 1; x end function",
-            "single result expression");
     rejects("function main() as int if true then 1 else 2 end if end function",
-            "single result expression");
+            "straight-line");
     rejects("function main(x as int) as int 1 end function", "main() as int");
     rejects("function main() as bool true end function", "main() as int");
     rejects("function other() as int 1 end function", "Entry function 'main'");
@@ -138,6 +138,74 @@ void checkStageBoundary() {
         "function",
         "exactly one");
     rejects("function main() as int unknown end function", "Unknown variable");
+}
+
+void checkPrint() {
+    auto result = compile(
+        "function main() as int\n"
+        "dim x as int\nx = 20 + 22;\nprint(x + (x = 3));\nprint(-x);\n"
+        "print(true);\nprint(false);\nprint('x');\nprint('\xD0\x96');\n"
+        "dim s as string\ns = \"a\\n\\t\\0\\\"\\\\\";\nprint(s);\n"
+        "print(\"a\\n\\t\\0\\\"\\\\\");\nprint(\"\");\n0\nend function");
+    require(std::holds_alternative<fetor::vm::ProgramImage>(result),
+            "Print must accept scalar values, local variables and assignments");
+    const auto& image = std::get<fetor::vm::ProgramImage>(result);
+    std::vector<std::string> texts;
+    for (const auto& constant : image.constants)
+        if (const auto* text = std::get_if<std::string>(&constant.value))
+            texts.push_back(*text);
+    require(
+        texts.size() == 2 && texts[0] == std::string("a\n\t\0\"\\", 6) &&
+            texts[1].empty(),
+        "Strings must decode escapes, preserve NUL and share constant storage");
+    std::ostringstream output;
+    fetor::vm::writeAssembly(image, output);
+    for (const auto* mnemonic :
+         {"outi64", "outbool", "outchar", "outtext", "neg64", "mov64"})
+        require(output.str().find(mnemonic) != std::string::npos,
+                std::string("Missing print support: ") + mnemonic);
+    require(output.str().find("_bytes, 6") != std::string::npos,
+            "Text descriptors must carry an address and an explicit UTF-8 byte "
+            "length");
+    rejects("function main() as int print(\"\\q\"); 0 end function",
+            "Unsupported string escape");
+    rejects("function main() as int dim x as int print(x); 0 end function",
+            "before initialization");
+    rejects("function main() as int print(1); end function",
+            "without a result");
+    const auto tooLarge = "function main() as int print(\"" +
+                          std::string(65536, 'x') + "\"); 0 end function";
+    rejects(tooLarge, "Constants bank");
+}
+
+void checkIntegerPrintFormats() {
+    // Source literal suffixes/conversions are not implemented yet. Exercise the
+    // backend's typed input directly for all integer kinds.
+    for (const auto kind :
+         {fetor::TypeKind::Byte, fetor::TypeKind::Int, fetor::TypeKind::UInt,
+          fetor::TypeKind::Long, fetor::TypeKind::ULong}) {
+        auto parsed =
+            fetor::parse("function main() as int print(42); 0 end function");
+        std::vector<fetor::SourceFile> files;
+        files.push_back({"typed.fed", std::move(parsed.tree)});
+        auto analysis = fetor::analyze(std::move(files));
+        auto& graph = analysis.functions.at(0);
+        auto& execution =
+            std::get<fetor::Execute>(graph.blocks.at(graph.entry).terminator);
+        std::get<fetor::PrintValue>(execution.statement).value->type =
+            fetor::Type{kind};
+        auto result = fetor::generate(analysis);
+        require(std::holds_alternative<fetor::vm::ProgramImage>(result),
+                "Integer print generation failed");
+        const auto& image = std::get<fetor::vm::ProgramImage>(result);
+        const auto& print =
+            std::get<fetor::vm::Output>(image.code.at(0).instructions.at(1));
+        const bool isSigned =
+            kind == fetor::TypeKind::Int || kind == fetor::TypeKind::Long;
+        require(print.format == (isSigned ? fetor::vm::OutputFormat::Signed
+                                          : fetor::vm::OutputFormat::Unsigned),
+                "Integer output must respect the operand's signedness");
+    }
 }
 
 void checkCodeLimit() {
@@ -158,6 +226,8 @@ int main() {
         checkGrouping();
         checkConstants();
         checkStageBoundary();
+        checkPrint();
+        checkIntegerPrintFormats();
         checkCodeLimit();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

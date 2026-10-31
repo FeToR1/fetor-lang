@@ -29,16 +29,31 @@ struct Add64 {
 struct SetRV64 {
     Operand value;
 };
+struct Move64 {
+    FrameSlot target;
+    Operand value;
+};
+struct Negate64 {
+    FrameSlot target;
+    Operand value;
+};
+enum class OutputFormat { Byte, Signed, Unsigned, Boolean, Character, Text };
+struct Output {
+    OutputFormat format;
+    Operand value;
+};
 struct Halt {};
-using Instruction = std::variant<SetFP, Add64, SetRV64, Halt>;
+using Instruction =
+    std::variant<SetFP, Add64, SetRV64, Move64, Negate64, Output, Halt>;
 
 struct CodeFragment {
     std::string name;
     std::vector<Instruction> instructions;
 };
+using ConstantValue = std::variant<std::uint64_t, std::string>;
 struct ConstantData {
     std::string name;
-    std::uint64_t value;
+    ConstantValue value;  // A VM word or UTF-8 text with a slice descriptor.
 };
 struct ReservedData {
     std::string name;

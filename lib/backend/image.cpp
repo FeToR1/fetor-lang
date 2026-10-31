@@ -3,11 +3,30 @@
 #include <iomanip>
 #include <ostream>
 #include <sstream>
+#include <stdexcept>
 
 #include "fetor/utils/overloaded.h"
 
 namespace fetor::vm {
 namespace {
+
+const char* mnemonic(OutputFormat format) {
+    switch (format) {
+        case OutputFormat::Byte:
+            return "out8";
+        case OutputFormat::Signed:
+            return "outi64";
+        case OutputFormat::Unsigned:
+            return "outu64";
+        case OutputFormat::Boolean:
+            return "outbool";
+        case OutputFormat::Character:
+            return "outchar";
+        case OutputFormat::Text:
+            return "outtext";
+    }
+    throw std::logic_error("Unexpected output format");
+}
 
 struct AssemblyWriter {
     std::ostream& output;
@@ -38,6 +57,23 @@ struct AssemblyWriter {
         output << "setrv64 ";
         operand(instruction.value);
     }
+    void copy(const char* mnemonic, const FrameSlot& target,
+              const Operand& value) const {
+        output << mnemonic << ' ';
+        operand(target);
+        output << ", ";
+        operand(value);
+    }
+    void operator()(const Move64& instruction) const {
+        copy("mov64", instruction.target, instruction.value);
+    }
+    void operator()(const Negate64& instruction) const {
+        copy("neg64", instruction.target, instruction.value);
+    }
+    void operator()(const Output& instruction) const {
+        output << mnemonic(instruction.format) << ' ';
+        operand(instruction.value);
+    }
     void operator()(const Halt&) const { output << "hlt"; }
 };
 
@@ -48,6 +84,9 @@ std::uint32_t instructionSize(const Instruction& instruction) {
                           [](const SetFP&) { return 5u; },
                           [](const Add64&) { return 15u; },
                           [](const SetRV64&) { return 6u; },
+                          [](const Move64&) { return 10u; },
+                          [](const Negate64&) { return 10u; },
+                          [](const Output&) { return 6u; },
                           [](const Halt&) { return 1u; },
                       },
                       instruction);
@@ -67,8 +106,23 @@ void writeAssembly(const ProgramImage& image, std::ostream& destination) {
     if (!image.constants.empty()) {
         output << "\n[section name=literals, bank=Constants, start=0]\n";
         for (const auto& constant : image.constants)
-            output << constant.name << ": dq 0x" << std::hex << constant.value
-                   << std::dec << '\n';
+            std::visit(Overloaded{
+                           [&](std::uint64_t word) {
+                               output << constant.name << ": dq 0x" << std::hex
+                                      << word << std::dec << '\n';
+                           },
+                           [&](const std::string& bytes) {
+                               output << constant.name << ": dd "
+                                      << constant.name << "_bytes, "
+                                      << bytes.size() << '\n';
+                               output << constant.name << "_bytes:\n";
+                               for (const unsigned char byte : bytes)
+                                   output << "    db 0x" << std::hex
+                                          << static_cast<unsigned>(byte)
+                                          << std::dec << '\n';
+                           },
+                       },
+                       constant.value);
     }
     if (!image.data.empty()) {
         output << "\n[section name=variables, bank=Data, start=0]\n";

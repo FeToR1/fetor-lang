@@ -22,20 +22,30 @@ class Generator {
             !function.returnType.isScalar(TypeKind::Int))
             fail(function.location,
                  "Code generation currently requires main() as int");
-        if (graph_.blocks.size() != 1 ||
-            !std::holds_alternative<Return>(
-                graph_.blocks.at(graph_.entry).terminator))
-            fail(function.location,
-                 "Code generation currently supports a single result "
-                 "expression");
-
         image_.code.push_back(
             {function.name + "_b" + std::to_string(graph_.entry), {}});
         emit(vm::SetFP{0}, function.location);
-        const auto& result =
-            std::get<Return>(graph_.blocks[graph_.entry].terminator);
-        auto value = lower(*result.value);
-        emit(vm::SetRV64{std::move(value)}, result.value->location);
+        auto id = graph_.entry;
+        // A straight-line walk must finish within the number of CFG blocks.
+        for (std::size_t remaining = graph_.blocks.size();; --remaining) {
+            if (!remaining)
+                fail(function.location,
+                     "Loops are not yet supported by code generation");
+            const auto& terminator = graph_.blocks.at(id).terminator;
+            if (const auto* execution = std::get_if<Execute>(&terminator)) {
+                std::visit([&](const auto& statement) { lower(statement); },
+                           execution->statement);
+                id = execution->target;
+            } else if (const auto* result = std::get_if<Return>(&terminator)) {
+                auto value = lower(*result->value);
+                emit(vm::SetRV64{std::move(value)}, result->value->location);
+                break;
+            } else {
+                fail(function.location,
+                     "Code generation currently supports only straight-line "
+                     "statements and a result");
+            }
+        }
         emit(vm::Halt{}, function.location);
         if (frameBytes_) image_.data.push_back({"frame", frameBytes_});
         return std::move(image_);
@@ -44,28 +54,51 @@ class Generator {
    private:
     const FunctionCFG& graph_;
     vm::ProgramImage image_;
-    std::unordered_map<std::uint64_t, vm::ConstantRef> constants_;
+    std::unordered_map<vm::ConstantValue, vm::ConstantRef> constants_;
+    std::unordered_map<LocalId, vm::FrameSlot> locals_;
     std::uint32_t codeBytes_ = 0;
+    std::uint32_t constantBytes_ = 0;
     std::uint32_t frameBytes_ = 0;
 
     [[noreturn]] void fail(SourceLocation location, std::string message) const {
         throw AnalysisError{graph_.sourceName, location, std::move(message)};
     }
+    std::uint32_t reserve(std::uint32_t& used, std::size_t bytes,
+                          SourceLocation location, const char* bank) {
+        if (bytes > vm::bankSize - used)
+            fail(location, std::string("Generated program exceeds the ") +
+                               bank + " bank");
+        const auto address = used;
+        used += static_cast<std::uint32_t>(bytes);
+        return address;
+    }
     void emit(vm::Instruction instruction, SourceLocation location) {
-        const auto bytes = vm::instructionSize(instruction);
-        if (bytes > vm::bankSize - codeBytes_)
-            fail(location, "Generated code exceeds the Code bank");
-        codeBytes_ += bytes;
+        reserve(codeBytes_, vm::instructionSize(instruction), location, "Code");
         image_.code.back().instructions.push_back(std::move(instruction));
     }
     vm::FrameSlot temporary(SourceLocation location) {
-        if (frameBytes_ > vm::bankSize - 8)
-            fail(location, "Generated frame exceeds the Data bank");
-        const vm::FrameSlot slot{static_cast<std::int32_t>(frameBytes_)};
-        frameBytes_ += 8;
-        return slot;
+        return {static_cast<std::int32_t>(
+            reserve(frameBytes_, 8, location, "Data"))};
     }
-    vm::Operand constant(std::string_view spelling, SourceLocation location) {
+    template <typename Instruction, typename... Operands>
+    vm::Operand compute(SourceLocation location, Operands... operands) {
+        const auto target = temporary(location);
+        emit(Instruction{target, std::move(operands)...}, location);
+        return target;
+    }
+    vm::Operand constant(vm::ConstantValue value, SourceLocation location) {
+        const auto existing = constants_.find(value);
+        if (existing != constants_.end()) return existing->second;
+        const auto* text = std::get_if<std::string>(&value);
+        reserve(constantBytes_, 8 + (text ? text->size() : 0), location,
+                "Constants");
+        vm::ConstantRef reference{"constant_" +
+                                  std::to_string(image_.constants.size())};
+        image_.constants.push_back({reference.name, value});
+        constants_.emplace(std::move(value), reference);
+        return reference;
+    }
+    vm::Operand number(std::string_view spelling, SourceLocation location) {
         int base = 10;
         const auto prefix = spelling.substr(0, 2);
         if (prefix == "0x" || prefix == "0X") base = 16;
@@ -78,24 +111,105 @@ class Generator {
             parsed.ptr != spelling.data() + spelling.size())
             fail(location,
                  "Literal cannot be represented in a 64-bit VM value");
-        const auto existing = constants_.find(value);
-        if (existing != constants_.end()) return existing->second;
-        if (image_.constants.size() >= vm::bankSize / 8)
-            fail(location, "Generated constants exceed the Constants bank");
-        vm::ConstantRef reference{"constant_" +
-                                  std::to_string(image_.constants.size())};
-        image_.constants.push_back({reference.name, value});
-        constants_.emplace(value, reference);
-        return reference;
+        return constant(value, location);
+    }
+    std::string unquote(std::string_view literal, SourceLocation location) {
+        constexpr std::string_view escapes = "nrt0\\\"";
+        constexpr std::string_view values{"\n\r\t\0\\\"", 6};
+        std::string bytes;
+        for (std::size_t i = 1; i + 1 < literal.size(); ++i) {
+            auto character = literal[i];
+            if (character == '\\') {
+                const auto escape = escapes.find(literal[++i]);
+                if (escape == std::string_view::npos)
+                    fail(location, "Unsupported string escape");
+                character = values[escape];
+            }
+            bytes.push_back(character);
+        }
+        return bytes;
+    }
+    vm::Operand literal(const LiteralOp& literal, const Op& operation) {
+        const auto location = operation.location;
+        if (operation.type.isScalar(TypeKind::Bool))
+            return constant(literal.spelling == "true", location);
+        if (operation.type.isScalar(TypeKind::String))
+            return constant(unquote(literal.spelling, location), location);
+        if (operation.type.isScalar(TypeKind::Char)) {
+            // ANTLR's CHAR_LIT contains one Unicode code point, in UTF-8 here.
+            const auto bytes = std::string_view(literal.spelling)
+                                   .substr(1, literal.spelling.size() - 2);
+            const auto lead = static_cast<unsigned char>(bytes.front());
+            std::uint32_t codepoint = lead;
+            if (bytes.size() > 1) {
+                codepoint &= (1u << (7 - bytes.size())) - 1;
+                for (std::size_t i = 1; i < bytes.size(); ++i)
+                    codepoint = (codepoint << 6) |
+                                (static_cast<unsigned char>(bytes[i]) & 0x3f);
+            }
+            return constant(codepoint, location);
+        }
+        return number(literal.spelling, location);
+    }
+    void lower(const LocalDeclaration& declaration) {
+        requireScalar(declaration.type, declaration.location);
+        for (const auto& local : declaration.variables)
+            locals_.emplace(local.id, temporary(declaration.location));
+    }
+    void lower(const OpPtr& operation) { lower(*operation); }
+    void lower(const PrintValue& print) {
+        const auto& operation = *print.value;
+        const auto& type = operation.type;
+        auto format = vm::OutputFormat::Unsigned;
+        if (type.isScalar(TypeKind::Int) || type.isScalar(TypeKind::Long))
+            format = vm::OutputFormat::Signed;
+        else if (type.isScalar(TypeKind::Bool))
+            format = vm::OutputFormat::Boolean;
+        else if (type.isScalar(TypeKind::Char))
+            format = vm::OutputFormat::Character;
+        else if (type.isScalar(TypeKind::String))
+            format = vm::OutputFormat::Text;
+        auto value = lower(operation);
+        emit(vm::Output{format, std::move(value)}, operation.location);
+        emit(vm::Output{vm::OutputFormat::Byte,
+                        constant(10u, operation.location)},
+             operation.location);
     }
     vm::Operand lower(const Op& operation) {
-        if (!operation.type.isScalar(TypeKind::Int))
-            fail(operation.location,
-                 "Code generation currently supports only int expressions");
+        requireScalar(operation.type, operation.location);
         return std::visit(
             Overloaded{
                 [&](const LiteralOp& literal) {
-                    return constant(literal.spelling, operation.location);
+                    return this->literal(literal, operation);
+                },
+                [&](const LocalBinding& local) -> vm::Operand {
+                    // Freeze the read before evaluating operands with side
+                    // effects.
+                    return compute<vm::Move64>(operation.location,
+                                               locals_.at(local.id));
+                },
+                [&](const AssignOp& assignment) -> vm::Operand {
+                    auto value = lower(*assignment.value);
+                    const auto* local =
+                        std::get_if<LocalBinding>(&assignment.target);
+                    if (!local)
+                        fail(operation.location,
+                             "Array assignment is not yet supported by code "
+                             "generation");
+                    emit(vm::Move64{locals_.at(local->id), value},
+                         operation.location);
+                    return value;
+                },
+                [&](const UnaryOp& unary) -> vm::Operand {
+                    auto value = lower(*unary.operand);
+                    if (unary.operation == UnaryOperator::Positive)
+                        return value;
+                    if (unary.operation != UnaryOperator::Negative)
+                        fail(operation.location,
+                             "Unsupported unary operator in this code "
+                             "generation stage");
+                    return compute<vm::Negate64>(operation.location,
+                                                 std::move(value));
                 },
                 [&](const ChainOp& chain) -> vm::Operand {
                     if (chain.operation != BinaryOperator::Add)
@@ -104,12 +218,9 @@ class Generator {
                             "Code generation currently supports only addition");
                     auto value = lower(*chain.first);
                     chain.forEachTail([&](const Op& operand) {
-                        auto right = lower(operand);
-                        const auto target = temporary(operation.location);
-                        emit(vm::Add64{target, std::move(value),
-                                       std::move(right)},
-                             operation.location);
-                        value = target;
+                        value = compute<vm::Add64>(operation.location,
+                                                   std::move(value),
+                                                   lower(operand));
                     });
                     return value;
                 },
@@ -120,6 +231,10 @@ class Generator {
                 },
             },
             operation.data);
+    }
+    void requireScalar(const Type& type, SourceLocation location) const {
+        if (!type.isBuiltinScalar())
+            fail(location, "This type is not yet supported by code generation");
     }
 };
 
