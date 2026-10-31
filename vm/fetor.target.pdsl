@@ -56,11 +56,17 @@ architecture Fetor {
         };
         encode copyOperation sequence = alternatives {
             wordCopy = { 00000001 },
-            pointerCopy = { 00000110 }
+            pointerCopy = { 00000110 },
+            negation = { 00001110 }
         };
         encode sourceOperation sequence = alternatives {
             byteOutput = { 00000101 },
-            resultValue = { 00001000 }
+            resultValue = { 00001000 },
+            signedOutput = { 00001001 },
+            unsignedOutput = { 00001010 },
+            booleanOutput = { 00001011 },
+            characterOutput = { 00001100 },
+            textOutput = { 00001101 }
         };
         /* PDSL has no trap statement. The guarded invalid byte read raises
            the engine's memory exception before an out-of-bounds access.
@@ -162,11 +168,13 @@ architecture Fetor {
             } else {
                 when rhsConstant then rhsValue = Constants:8[rhsAddress];
                 else rhsValue = Data:8[rhsAddress];
+                when negation then rhsValue = 0 - rhsValue;
                 Data:8[dstAddress] = rhsValue;
             }
             pc = pc + 10;
         };
-        /* out8 emits a low byte; setrv64 preserves the complete result. */
+        /* Output instructions write bytes through IO, without a newline.
+           Text is an immutable Constants slice: address[32], byte length[32]. */
         instruction source64 = { sequence sourceOperation, sequence rhsOperand, 00000 } {
             let rhsAddress = rhs;
             when rhsFrame or rhsFrameIndirect then {
@@ -186,7 +194,58 @@ architecture Fetor {
             when rhsConstant then rhsValue = Constants:8[rhsAddress];
             else rhsValue = Data:8[rhsAddress];
             when resultValue then rv = rhsValue;
-            else IO = rhsValue & 0xff;
+            when byteOutput then IO = rhsValue & 0xff;
+            when signedOutput or unsignedOutput then {
+                let magnitude = rhsValue;
+                when signedOutput then {
+                    if rhsValue >= 0x8000000000000000 then {
+                        IO = 45;
+                        magnitude = (0xffffffffffffffff - rhsValue) + 1;
+                    }
+                }
+                let divisor = 1;
+                while magnitude / divisor >= 10 do divisor = divisor * 10;
+                do {
+                    IO = 48 + magnitude / divisor;
+                    magnitude = magnitude % divisor;
+                    divisor = divisor / 10;
+                } while divisor != 0;
+            }
+            when booleanOutput then {
+                if rhsValue != 0 then { IO = 116; IO = 114; IO = 117; IO = 101; }
+                else { IO = 102; IO = 97; IO = 108; IO = 115; IO = 101; }
+            }
+            when characterOutput then {
+                if rhsValue > 0x10ffff || (rhsValue >= 0xd800 && rhsValue <= 0xdfff) then {
+                    let invalid = Data[0x10000];
+                }
+                if rhsValue < 0x80 then IO = rhsValue;
+                else if rhsValue < 0x800 then {
+                    IO = 0xc0 | (rhsValue >> 6);
+                    IO = 0x80 | (rhsValue & 0x3f);
+                } else if rhsValue < 0x10000 then {
+                    IO = 0xe0 | (rhsValue >> 12);
+                    IO = 0x80 | ((rhsValue >> 6) & 0x3f);
+                    IO = 0x80 | (rhsValue & 0x3f);
+                } else {
+                    IO = 0xf0 | (rhsValue >> 18);
+                    IO = 0x80 | ((rhsValue >> 12) & 0x3f);
+                    IO = 0x80 | ((rhsValue >> 6) & 0x3f);
+                    IO = 0x80 | (rhsValue & 0x3f);
+                }
+            }
+            when textOutput then {
+                let address = rhsValue >> 32;
+                let length = rhsValue & 0xffffffff;
+                if address > 0x10000 || length > 0x10000 - address then {
+                    let invalid = Data[0x10000];
+                }
+                while length != 0 do {
+                    IO = Constants[address];
+                    address = address + 1;
+                    length = length - 1;
+                }
+            }
             pc = pc + 6;
         };
         /* Bootstrap helper; calls and stack frame management come later. */
@@ -332,8 +391,14 @@ architecture Fetor {
         mnemonic urem64 for binary64 (...) triple when remainder;
         mnemonic mov64 for copy (...) pair when wordCopy;
         mnemonic mov32 for copy (...) pair when pointerCopy;
+        mnemonic neg64 for copy (...) pair when negation;
         mnemonic out8 for source64 (...) source when byteOutput;
         mnemonic setrv64 for source64 (...) source when resultValue;
+        mnemonic outi64 for source64 (...) source when signedOutput;
+        mnemonic outu64 for source64 (...) source when unsignedOutput;
+        mnemonic outbool for source64 (...) source when booleanOutput;
+        mnemonic outchar for source64 (...) source when characterOutput;
+        mnemonic outtext for source64 (...) source when textOutput;
         mnemonic setfp (value) "{1}";
         mnemonic hlt();
 }
