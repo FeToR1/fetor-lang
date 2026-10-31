@@ -2,7 +2,7 @@
    Operand = 3 mode bits + 32 payload bits. Modes: 000 direct, 001 frame,
    010 indirect, 011 frame-indirect, 100 constant (sources only).
    All banks currently contain 64 KiB; a 32-bit address does not allocate 4 GiB.
-   SP/RV are reserved for the forthcoming call convention. */
+   SP is reserved for calls; RV holds the program/function result. */
 architecture Fetor {
     registers:
         storage PC[32];
@@ -57,6 +57,10 @@ architecture Fetor {
         encode copyOperation sequence = alternatives {
             wordCopy = { 00000001 },
             pointerCopy = { 00000110 }
+        };
+        encode sourceOperation sequence = alternatives {
+            byteOutput = { 00000101 },
+            resultValue = { 00001000 }
         };
         /* PDSL has no trap statement. The guarded invalid byte read raises
            the engine's memory exception before an out-of-bounds access.
@@ -162,8 +166,8 @@ architecture Fetor {
             }
             pc = pc + 10;
         };
-        /* out8 emits the low byte of a 64-bit source value. */
-        instruction out8 = { 00000101, sequence rhsOperand, 00000 } {
+        /* out8 emits a low byte; setrv64 preserves the complete result. */
+        instruction source64 = { sequence sourceOperation, sequence rhsOperand, 00000 } {
             let rhsAddress = rhs;
             when rhsFrame or rhsFrameIndirect then {
                 rhsAddress = fp + rhs;
@@ -181,10 +185,11 @@ architecture Fetor {
             let rhsValue = 0;
             when rhsConstant then rhsValue = Constants:8[rhsAddress];
             else rhsValue = Data:8[rhsAddress];
-            IO = rhsValue & 0xff;
+            when resultValue then rv = rhsValue;
+            else IO = rhsValue & 0xff;
             pc = pc + 6;
         };
-        /* Bootstrap helper; calls, stack frames and RV transfer come later. */
+        /* Bootstrap helper; calls and stack frame management come later. */
         instruction setfp = { 00000111, off32 as value } {
             fp = value;
             pc = pc + 5;
@@ -327,7 +332,8 @@ architecture Fetor {
         mnemonic urem64 for binary64 (...) triple when remainder;
         mnemonic mov64 for copy (...) pair when wordCopy;
         mnemonic mov32 for copy (...) pair when pointerCopy;
-        mnemonic out8 (...) source;
+        mnemonic out8 for source64 (...) source when byteOutput;
+        mnemonic setrv64 for source64 (...) source when resultValue;
         mnemonic setfp (value) "{1}";
         mnemonic hlt();
 }
