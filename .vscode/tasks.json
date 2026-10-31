@@ -29,7 +29,7 @@
                 "& $rt @connection -q -g $assemblyId -r out.ptptb -o $download;",
                 "if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $download) -or (Get-Item -LiteralPath $download).Length -eq 0) { throw 'Binary download failed' };",
                 "Move-Item -LiteralPath $download -Destination $binary -Force;",
-                "Write-Host ('Assembled: ' + $listing.Name + '. Program output: Debug Console (Ctrl+Shift+Y).');",
+                "Write-Host ('Assembled: ' + $listing.Name);",
                 "}"
             ],
             "options": {
@@ -37,6 +37,34 @@
                 "env": {
                     "FETOR_ASM_FILE": "${file}"
                 }
+            },
+            "problemMatcher": [],
+            "presentation": {
+                "echo": false,
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true,
+                "showReuseMessage": false
+            }
+        },
+        {
+            "label": "FETOR: run current asm",
+            "dependsOn": "FETOR: assemble current asm",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-Command",
+                "$ErrorActionPreference = 'Stop';",
+                "[Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new($false);",
+                "$auth = Get-Content -LiteralPath '.local/remotetasks.json' -Raw | ConvertFrom-Json;",
+                "$env:Portable_RemoteTasks_Manager_Login = [string]$auth.login;",
+                "$env:Portable_RemoteTasks_Manager_Password = [string]$auth.password;",
+                "& '.tools/RemoteTasks/Portable.RemoteTasks.Manager.exe' -sslcfg '.tools/RemoteTasks/ssl-cfg.yaml' -sslv Tls12 -il -q -w -s ExecuteBinaryWithInteractiveInput definitionFile 'vm/fetor.target.pdsl' archName Fetor binaryFileToRun 'build/vm/current.ptptb' codeRamBankName Code ipRegStorageName PC finishMnemonicName hlt stdinRegStName IO stdoutRegStName IO;",
+                "exit $LASTEXITCODE"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
             },
             "problemMatcher": [],
             "presentation": {
