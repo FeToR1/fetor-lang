@@ -1,0 +1,51 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "FETOR: assemble current asm",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-Command",
+                "& {",
+                "$ErrorActionPreference = 'Stop';",
+                "$listing = Get-Item -LiteralPath $env:FETOR_ASM_FILE;",
+                "if ($listing.Extension -ne '.asm') { throw 'Open an .asm file before starting the VM' };",
+                "$auth = Get-Content -LiteralPath '.local/remotetasks.json' -Raw | ConvertFrom-Json;",
+                "$env:Portable_RemoteTasks_Manager_Login = [string]$auth.login;",
+                "$env:Portable_RemoteTasks_Manager_Password = [string]$auth.password;",
+                "$rt = (Resolve-Path -LiteralPath '.tools/RemoteTasks/Portable.RemoteTasks.Manager.exe').Path;",
+                "$connection = @('-sslcfg', '.tools/RemoteTasks/ssl-cfg.yaml', '-sslv', 'Tls12');",
+                "$directory = New-Item -ItemType Directory -Path 'build/vm' -Force;",
+                "$binary = Join-Path $directory.FullName 'current.ptptb';",
+                "$download = $binary + '.download';",
+                "$result = & $rt @connection -w -id -q -s AssembleDebug sourcesDir $listing.DirectoryName definitionFile 'vm/fetor.target.pdsl' archName Fetor asmListing $listing.FullName;",
+                "$assemblyExit = $LASTEXITCODE;",
+                "$assemblyId = [regex]::Match(($result -join [Environment]::NewLine), '[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}').Value;",
+                "if (!$assemblyId) { throw ('No assembly task ID received: ' + ($result -join [Environment]::NewLine)) };",
+                "if ($assemblyExit -ne 0) { & $rt @connection -q -g $assemblyId -r stdout.txt; throw 'Assembly failed' };",
+                "if (Test-Path -LiteralPath $download) { Remove-Item -LiteralPath $download };",
+                "& $rt @connection -q -g $assemblyId -r out.ptptb -o $download;",
+                "if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $download) -or (Get-Item -LiteralPath $download).Length -eq 0) { throw 'Binary download failed' };",
+                "Move-Item -LiteralPath $download -Destination $binary -Force;",
+                "Write-Host ('Assembled: ' + $listing.Name + '. Program output: Debug Console (Ctrl+Shift+Y).');",
+                "}"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": {
+                    "FETOR_ASM_FILE": "${file}"
+                }
+            },
+            "problemMatcher": [],
+            "presentation": {
+                "echo": false,
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true,
+                "showReuseMessage": false
+            }
+        }
+    ]
+}

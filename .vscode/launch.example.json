@@ -5,51 +5,35 @@
             "name": "FETOR: VM via RemoteTasks",
             "type": "cppdbg",
             "request": "launch",
-            "program": "${input:binaryFile}",
+            "program": "${workspaceFolder}/build/vm/current.ptptb",
+            "preLaunchTask": "FETOR: assemble current asm",
             "args": [],
             "stopAtEntry": false,
             "cwd": "${workspaceFolder}",
-            "environment": [],
-            "externalConsole": false,
             "MIMode": "gdb",
-            "miDebuggerPath": "${workspaceFolder}/.tools/RemoteTasks/Portable.RemoteTasks.Manager.exe",
-            "miDebuggerArgs": "-sslcfg \"${workspaceFolder}/.tools/RemoteTasks/ssl-cfg.yaml\" -sslv Tls12 -ul YOURLOGIN -up YOURPASSWORD -il -q -w -s MachineDebugBinary definitionFile \"${input:definitionFile}\" archName \"${input:archName}\" binaryFileToRun \"${input:binaryFile}\" codeRamBankName \"${input:codeBank}\" ipRegStorageName \"${input:ipRegister}\" finishMnemonicName \"${input:haltMnemonic}\"",
+            "pipeTransport": {
+                "pipeProgram": "powershell.exe",
+                "pipeArgs": [
+                    "-NoProfile",
+                    "-Command",
+                    "$ErrorActionPreference = 'Stop'; $auth = Get-Content -LiteralPath '.local/remotetasks.json' -Raw | ConvertFrom-Json; $env:Portable_RemoteTasks_Manager_Login = [string]$auth.login; $env:Portable_RemoteTasks_Manager_Password = [string]$auth.password; function Start-FetorDebugger { & '.tools/RemoteTasks/Portable.RemoteTasks.Manager.exe' -sslcfg '.tools/RemoteTasks/ssl-cfg.yaml' -sslv Tls12 -il -q -w -s MachineDebugBinaryWithInteractiveInput definitionFile 'vm/fetor.target.pdsl' archName Fetor binaryFileToRun 'build/vm/current.ptptb' codeRamBankName Code ipRegStorageName PC finishMnemonicName hlt stdinRegStName IO stdoutRegStName IO; exit $LASTEXITCODE };"
+                ],
+                "pipeCwd": "${workspaceFolder}",
+                "debuggerPath": "Start-FetorDebugger",
+                "quoteArgs": true
+            },
             "logging": {
-                "trace": false,
-                "engineLogging": false
-            }
-        }
-    ],
-    "inputs": [
-        {
-            "id": "definitionFile",
-            "type": "promptString",
-            "description": "Absolute path to the VM definition (.target.pdsl)"
-        },
-        {
-            "id": "archName",
-            "type": "promptString",
-            "description": "Architecture name declared in the VM definition"
-        },
-        {
-            "id": "binaryFile",
-            "type": "promptString",
-            "description": "Absolute path to the assembled program (.ptptb)"
-        },
-        {
-            "id": "codeBank",
-            "type": "promptString",
-            "description": "Code RAM bank name declared in the VM definition"
-        },
-        {
-            "id": "ipRegister",
-            "type": "promptString",
-            "description": "IP register storage name declared in the VM definition"
-        },
-        {
-            "id": "haltMnemonic",
-            "type": "promptString",
-            "description": "Finish instruction mnemonic declared in the VM definition"
+                "programOutput": true,
+                "engineLogging": false,
+                "trace": false
+            },
+            "sourceFileMap": {
+                "${fileDirname}\\0_${fileBasename}": {
+                    "editorPath": "${file}",
+                    "useForBreakpoints": false
+                }
+            },
+            "internalConsoleOptions": "openOnSessionStart"
         }
     ]
 }

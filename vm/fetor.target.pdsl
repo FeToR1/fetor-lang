@@ -1,0 +1,333 @@
+/* Byte-addressed banks, 32-bit addresses and pointers, signed FP displacements.
+   Operand = 3 mode bits + 32 payload bits. Modes: 000 direct, 001 frame,
+   010 indirect, 011 frame-indirect, 100 constant (sources only).
+   All banks currently contain 64 KiB; a 32-bit address does not allocate 4 GiB.
+   SP/RV are reserved for the forthcoming call convention. */
+architecture Fetor {
+    registers:
+        storage PC[32];
+        storage SP[32];
+        storage FP[32];
+        storage RV[64];
+        storage IO[8];
+        view pc = PC;
+        view sp = SP;
+        view fp = FP;
+        view rv = RV;
+
+    memory:
+        range Code [0x0000..0xffff] {
+            cell = 8; endianess = big-endian; granularity = 0;
+        }
+        range Constants [0x0000..0xffff] {
+            cell = 8; endianess = big-endian; granularity = 0;
+        }
+        range Data [0x0000..0xffff] {
+            cell = 8; endianess = big-endian; granularity = 0;
+        }
+
+    instructions:
+        encode off32 field = immediate[32] offset;
+        encode disp32 field = immediate[32] displacement;
+        encode dstOperand sequence = alternatives {
+            dstDirect = { 000, off32 as dst },
+            dstFrame = { 001, disp32 as dst },
+            dstIndirect = { 010, off32 as dst },
+            dstFrameIndirect = { 011, disp32 as dst }
+        };
+        encode lhsOperand sequence = alternatives {
+            lhsDirect = { 000, off32 as lhs },
+            lhsFrame = { 001, disp32 as lhs },
+            lhsIndirect = { 010, off32 as lhs },
+            lhsFrameIndirect = { 011, disp32 as lhs },
+            lhsConstant = { 100, off32 as lhs }
+        };
+        encode rhsOperand sequence = alternatives {
+            rhsDirect = { 000, off32 as rhs },
+            rhsFrame = { 001, disp32 as rhs },
+            rhsIndirect = { 010, off32 as rhs },
+            rhsFrameIndirect = { 011, disp32 as rhs },
+            rhsConstant = { 100, off32 as rhs }
+        };
+        encode binaryOperation sequence = alternatives {
+            addition = { 00000010 },
+            quotient = { 00000011 },
+            remainder = { 00000100 }
+        };
+        encode copyOperation sequence = alternatives {
+            wordCopy = { 00000001 },
+            pointerCopy = { 00000110 }
+        };
+        /* PDSL has no trap statement. The guarded invalid byte read raises
+           the engine's memory exception before an out-of-bounds access.
+           Check the whole pointer/value range, not just its first address:
+           the engine otherwise permits wide writes beyond a bank. */
+        instruction binary64 = { sequence binaryOperation, sequence dstOperand,
+                                 sequence lhsOperand, sequence rhsOperand, 0000000 } {
+            let dstAddress = dst;
+            when dstFrame or dstFrameIndirect then {
+                dstAddress = fp + dst;
+                if dst >= 0x80000000 then dstAddress = dstAddress - 0x100000000;
+            }
+            when dstIndirect or dstFrameIndirect then {
+                if dstAddress < 0 || dstAddress > 0xfffc then {
+                    let invalid = Data[0x10000];
+                }
+                dstAddress = Data:4[dstAddress];
+            }
+            let lhsAddress = lhs;
+            when lhsFrame or lhsFrameIndirect then {
+                lhsAddress = fp + lhs;
+                if lhs >= 0x80000000 then lhsAddress = lhsAddress - 0x100000000;
+            }
+            when lhsIndirect or lhsFrameIndirect then {
+                if lhsAddress < 0 || lhsAddress > 0xfffc then {
+                    let invalid = Data[0x10000];
+                }
+                lhsAddress = Data:4[lhsAddress];
+            }
+            let rhsAddress = rhs;
+            when rhsFrame or rhsFrameIndirect then {
+                rhsAddress = fp + rhs;
+                if rhs >= 0x80000000 then rhsAddress = rhsAddress - 0x100000000;
+            }
+            when rhsIndirect or rhsFrameIndirect then {
+                if rhsAddress < 0 || rhsAddress > 0xfffc then {
+                    let invalid = Data[0x10000];
+                }
+                rhsAddress = Data:4[rhsAddress];
+            }
+            if dstAddress < 0 || dstAddress > 0xfff8 then {
+                let invalid = Data[0x10000];
+            }
+            if lhsAddress < 0 || lhsAddress > 0xfff8 then {
+                let invalid = Data[0x10000];
+            }
+            if rhsAddress < 0 || rhsAddress > 0xfff8 then {
+                let invalid = Data[0x10000];
+            }
+            let lhsValue = 0;
+            when lhsConstant then lhsValue = Constants:8[lhsAddress];
+            else lhsValue = Data:8[lhsAddress];
+            let rhsValue = 0;
+            when rhsConstant then rhsValue = Constants:8[rhsAddress];
+            else rhsValue = Data:8[rhsAddress];
+            let result = lhsValue + rhsValue;
+            when quotient then result = lhsValue / rhsValue;
+            when remainder then result = lhsValue % rhsValue;
+            Data:8[dstAddress] = result;
+            pc = pc + 15;
+        };
+        instruction copy = { sequence copyOperation, sequence dstOperand,
+                             sequence rhsOperand, 00 } {
+            let dstAddress = dst;
+            when dstFrame or dstFrameIndirect then {
+                dstAddress = fp + dst;
+                if dst >= 0x80000000 then dstAddress = dstAddress - 0x100000000;
+            }
+            when dstIndirect or dstFrameIndirect then {
+                if dstAddress < 0 || dstAddress > 0xfffc then {
+                    let invalid = Data[0x10000];
+                }
+                dstAddress = Data:4[dstAddress];
+            }
+            let rhsAddress = rhs;
+            when rhsFrame or rhsFrameIndirect then {
+                rhsAddress = fp + rhs;
+                if rhs >= 0x80000000 then rhsAddress = rhsAddress - 0x100000000;
+            }
+            when rhsIndirect or rhsFrameIndirect then {
+                if rhsAddress < 0 || rhsAddress > 0xfffc then {
+                    let invalid = Data[0x10000];
+                }
+                rhsAddress = Data:4[rhsAddress];
+            }
+            let width = 8;
+            when pointerCopy then width = 4;
+            if dstAddress < 0 || dstAddress > (0x10000 - width) then {
+                let invalid = Data[0x10000];
+            }
+            if rhsAddress < 0 || rhsAddress > (0x10000 - width) then {
+                let invalid = Data[0x10000];
+            }
+            let rhsValue = 0;
+            when pointerCopy then {
+                when rhsConstant then rhsValue = Constants:4[rhsAddress];
+                else rhsValue = Data:4[rhsAddress];
+                Data:4[dstAddress] = rhsValue;
+            } else {
+                when rhsConstant then rhsValue = Constants:8[rhsAddress];
+                else rhsValue = Data:8[rhsAddress];
+                Data:8[dstAddress] = rhsValue;
+            }
+            pc = pc + 10;
+        };
+        /* out8 emits the low byte of a 64-bit source value. */
+        instruction out8 = { 00000101, sequence rhsOperand, 00000 } {
+            let rhsAddress = rhs;
+            when rhsFrame or rhsFrameIndirect then {
+                rhsAddress = fp + rhs;
+                if rhs >= 0x80000000 then rhsAddress = rhsAddress - 0x100000000;
+            }
+            when rhsIndirect or rhsFrameIndirect then {
+                if rhsAddress < 0 || rhsAddress > 0xfffc then {
+                    let invalid = Data[0x10000];
+                }
+                rhsAddress = Data:4[rhsAddress];
+            }
+            if rhsAddress < 0 || rhsAddress > 0xfff8 then {
+                let invalid = Data[0x10000];
+            }
+            let rhsValue = 0;
+            when rhsConstant then rhsValue = Constants:8[rhsAddress];
+            else rhsValue = Data:8[rhsAddress];
+            IO = rhsValue & 0xff;
+            pc = pc + 6;
+        };
+        /* Bootstrap helper; calls, stack frames and RV transfer come later. */
+        instruction setfp = { 00000111, off32 as value } {
+            fp = value;
+            pc = pc + 5;
+        };
+        instruction hlt = { 11111111 } { pc = pc + 1; };
+
+    mnemonics:
+        /* The notation requires the combinations of operand spellings here.
+           The same formats serve every arithmetic opcode and both copy widths. */
+        format triple of
+            (dst, lhs, rhs) "[{1}], [{2}], [{3}]" when dstDirect and lhsDirect and rhsDirect,
+            (dst, lhs, rhs) "[{1}], [{2}], [FP{3}]" when dstDirect and lhsDirect and rhsFrame,
+            (dst, lhs, rhs) "[{1}], [{2}], [[{3}]]" when dstDirect and lhsDirect and rhsIndirect,
+            (dst, lhs, rhs) "[{1}], [{2}], [[FP{3}]]" when dstDirect and lhsDirect and rhsFrameIndirect,
+            (dst, lhs, rhs) "[{1}], [{2}], ({3})" when dstDirect and lhsDirect and rhsConstant,
+            (dst, lhs, rhs) "[{1}], [FP{2}], [{3}]" when dstDirect and lhsFrame and rhsDirect,
+            (dst, lhs, rhs) "[{1}], [FP{2}], [FP{3}]" when dstDirect and lhsFrame and rhsFrame,
+            (dst, lhs, rhs) "[{1}], [FP{2}], [[{3}]]" when dstDirect and lhsFrame and rhsIndirect,
+            (dst, lhs, rhs) "[{1}], [FP{2}], [[FP{3}]]" when dstDirect and lhsFrame and rhsFrameIndirect,
+            (dst, lhs, rhs) "[{1}], [FP{2}], ({3})" when dstDirect and lhsFrame and rhsConstant,
+            (dst, lhs, rhs) "[{1}], [[{2}]], [{3}]" when dstDirect and lhsIndirect and rhsDirect,
+            (dst, lhs, rhs) "[{1}], [[{2}]], [FP{3}]" when dstDirect and lhsIndirect and rhsFrame,
+            (dst, lhs, rhs) "[{1}], [[{2}]], [[{3}]]" when dstDirect and lhsIndirect and rhsIndirect,
+            (dst, lhs, rhs) "[{1}], [[{2}]], [[FP{3}]]" when dstDirect and lhsIndirect and rhsFrameIndirect,
+            (dst, lhs, rhs) "[{1}], [[{2}]], ({3})" when dstDirect and lhsIndirect and rhsConstant,
+            (dst, lhs, rhs) "[{1}], [[FP{2}]], [{3}]" when dstDirect and lhsFrameIndirect and rhsDirect,
+            (dst, lhs, rhs) "[{1}], [[FP{2}]], [FP{3}]" when dstDirect and lhsFrameIndirect and rhsFrame,
+            (dst, lhs, rhs) "[{1}], [[FP{2}]], [[{3}]]" when dstDirect and lhsFrameIndirect and rhsIndirect,
+            (dst, lhs, rhs) "[{1}], [[FP{2}]], [[FP{3}]]" when dstDirect and lhsFrameIndirect and rhsFrameIndirect,
+            (dst, lhs, rhs) "[{1}], [[FP{2}]], ({3})" when dstDirect and lhsFrameIndirect and rhsConstant,
+            (dst, lhs, rhs) "[{1}], ({2}), [{3}]" when dstDirect and lhsConstant and rhsDirect,
+            (dst, lhs, rhs) "[{1}], ({2}), [FP{3}]" when dstDirect and lhsConstant and rhsFrame,
+            (dst, lhs, rhs) "[{1}], ({2}), [[{3}]]" when dstDirect and lhsConstant and rhsIndirect,
+            (dst, lhs, rhs) "[{1}], ({2}), [[FP{3}]]" when dstDirect and lhsConstant and rhsFrameIndirect,
+            (dst, lhs, rhs) "[{1}], ({2}), ({3})" when dstDirect and lhsConstant and rhsConstant,
+            (dst, lhs, rhs) "[FP{1}], [{2}], [{3}]" when dstFrame and lhsDirect and rhsDirect,
+            (dst, lhs, rhs) "[FP{1}], [{2}], [FP{3}]" when dstFrame and lhsDirect and rhsFrame,
+            (dst, lhs, rhs) "[FP{1}], [{2}], [[{3}]]" when dstFrame and lhsDirect and rhsIndirect,
+            (dst, lhs, rhs) "[FP{1}], [{2}], [[FP{3}]]" when dstFrame and lhsDirect and rhsFrameIndirect,
+            (dst, lhs, rhs) "[FP{1}], [{2}], ({3})" when dstFrame and lhsDirect and rhsConstant,
+            (dst, lhs, rhs) "[FP{1}], [FP{2}], [{3}]" when dstFrame and lhsFrame and rhsDirect,
+            (dst, lhs, rhs) "[FP{1}], [FP{2}], [FP{3}]" when dstFrame and lhsFrame and rhsFrame,
+            (dst, lhs, rhs) "[FP{1}], [FP{2}], [[{3}]]" when dstFrame and lhsFrame and rhsIndirect,
+            (dst, lhs, rhs) "[FP{1}], [FP{2}], [[FP{3}]]" when dstFrame and lhsFrame and rhsFrameIndirect,
+            (dst, lhs, rhs) "[FP{1}], [FP{2}], ({3})" when dstFrame and lhsFrame and rhsConstant,
+            (dst, lhs, rhs) "[FP{1}], [[{2}]], [{3}]" when dstFrame and lhsIndirect and rhsDirect,
+            (dst, lhs, rhs) "[FP{1}], [[{2}]], [FP{3}]" when dstFrame and lhsIndirect and rhsFrame,
+            (dst, lhs, rhs) "[FP{1}], [[{2}]], [[{3}]]" when dstFrame and lhsIndirect and rhsIndirect,
+            (dst, lhs, rhs) "[FP{1}], [[{2}]], [[FP{3}]]" when dstFrame and lhsIndirect and rhsFrameIndirect,
+            (dst, lhs, rhs) "[FP{1}], [[{2}]], ({3})" when dstFrame and lhsIndirect and rhsConstant,
+            (dst, lhs, rhs) "[FP{1}], [[FP{2}]], [{3}]" when dstFrame and lhsFrameIndirect and rhsDirect,
+            (dst, lhs, rhs) "[FP{1}], [[FP{2}]], [FP{3}]" when dstFrame and lhsFrameIndirect and rhsFrame,
+            (dst, lhs, rhs) "[FP{1}], [[FP{2}]], [[{3}]]" when dstFrame and lhsFrameIndirect and rhsIndirect,
+            (dst, lhs, rhs) "[FP{1}], [[FP{2}]], [[FP{3}]]" when dstFrame and lhsFrameIndirect and rhsFrameIndirect,
+            (dst, lhs, rhs) "[FP{1}], [[FP{2}]], ({3})" when dstFrame and lhsFrameIndirect and rhsConstant,
+            (dst, lhs, rhs) "[FP{1}], ({2}), [{3}]" when dstFrame and lhsConstant and rhsDirect,
+            (dst, lhs, rhs) "[FP{1}], ({2}), [FP{3}]" when dstFrame and lhsConstant and rhsFrame,
+            (dst, lhs, rhs) "[FP{1}], ({2}), [[{3}]]" when dstFrame and lhsConstant and rhsIndirect,
+            (dst, lhs, rhs) "[FP{1}], ({2}), [[FP{3}]]" when dstFrame and lhsConstant and rhsFrameIndirect,
+            (dst, lhs, rhs) "[FP{1}], ({2}), ({3})" when dstFrame and lhsConstant and rhsConstant,
+            (dst, lhs, rhs) "[[{1}]], [{2}], [{3}]" when dstIndirect and lhsDirect and rhsDirect,
+            (dst, lhs, rhs) "[[{1}]], [{2}], [FP{3}]" when dstIndirect and lhsDirect and rhsFrame,
+            (dst, lhs, rhs) "[[{1}]], [{2}], [[{3}]]" when dstIndirect and lhsDirect and rhsIndirect,
+            (dst, lhs, rhs) "[[{1}]], [{2}], [[FP{3}]]" when dstIndirect and lhsDirect and rhsFrameIndirect,
+            (dst, lhs, rhs) "[[{1}]], [{2}], ({3})" when dstIndirect and lhsDirect and rhsConstant,
+            (dst, lhs, rhs) "[[{1}]], [FP{2}], [{3}]" when dstIndirect and lhsFrame and rhsDirect,
+            (dst, lhs, rhs) "[[{1}]], [FP{2}], [FP{3}]" when dstIndirect and lhsFrame and rhsFrame,
+            (dst, lhs, rhs) "[[{1}]], [FP{2}], [[{3}]]" when dstIndirect and lhsFrame and rhsIndirect,
+            (dst, lhs, rhs) "[[{1}]], [FP{2}], [[FP{3}]]" when dstIndirect and lhsFrame and rhsFrameIndirect,
+            (dst, lhs, rhs) "[[{1}]], [FP{2}], ({3})" when dstIndirect and lhsFrame and rhsConstant,
+            (dst, lhs, rhs) "[[{1}]], [[{2}]], [{3}]" when dstIndirect and lhsIndirect and rhsDirect,
+            (dst, lhs, rhs) "[[{1}]], [[{2}]], [FP{3}]" when dstIndirect and lhsIndirect and rhsFrame,
+            (dst, lhs, rhs) "[[{1}]], [[{2}]], [[{3}]]" when dstIndirect and lhsIndirect and rhsIndirect,
+            (dst, lhs, rhs) "[[{1}]], [[{2}]], [[FP{3}]]" when dstIndirect and lhsIndirect and rhsFrameIndirect,
+            (dst, lhs, rhs) "[[{1}]], [[{2}]], ({3})" when dstIndirect and lhsIndirect and rhsConstant,
+            (dst, lhs, rhs) "[[{1}]], [[FP{2}]], [{3}]" when dstIndirect and lhsFrameIndirect and rhsDirect,
+            (dst, lhs, rhs) "[[{1}]], [[FP{2}]], [FP{3}]" when dstIndirect and lhsFrameIndirect and rhsFrame,
+            (dst, lhs, rhs) "[[{1}]], [[FP{2}]], [[{3}]]" when dstIndirect and lhsFrameIndirect and rhsIndirect,
+            (dst, lhs, rhs) "[[{1}]], [[FP{2}]], [[FP{3}]]" when dstIndirect and lhsFrameIndirect and rhsFrameIndirect,
+            (dst, lhs, rhs) "[[{1}]], [[FP{2}]], ({3})" when dstIndirect and lhsFrameIndirect and rhsConstant,
+            (dst, lhs, rhs) "[[{1}]], ({2}), [{3}]" when dstIndirect and lhsConstant and rhsDirect,
+            (dst, lhs, rhs) "[[{1}]], ({2}), [FP{3}]" when dstIndirect and lhsConstant and rhsFrame,
+            (dst, lhs, rhs) "[[{1}]], ({2}), [[{3}]]" when dstIndirect and lhsConstant and rhsIndirect,
+            (dst, lhs, rhs) "[[{1}]], ({2}), [[FP{3}]]" when dstIndirect and lhsConstant and rhsFrameIndirect,
+            (dst, lhs, rhs) "[[{1}]], ({2}), ({3})" when dstIndirect and lhsConstant and rhsConstant,
+            (dst, lhs, rhs) "[[FP{1}]], [{2}], [{3}]" when dstFrameIndirect and lhsDirect and rhsDirect,
+            (dst, lhs, rhs) "[[FP{1}]], [{2}], [FP{3}]" when dstFrameIndirect and lhsDirect and rhsFrame,
+            (dst, lhs, rhs) "[[FP{1}]], [{2}], [[{3}]]" when dstFrameIndirect and lhsDirect and rhsIndirect,
+            (dst, lhs, rhs) "[[FP{1}]], [{2}], [[FP{3}]]" when dstFrameIndirect and lhsDirect and rhsFrameIndirect,
+            (dst, lhs, rhs) "[[FP{1}]], [{2}], ({3})" when dstFrameIndirect and lhsDirect and rhsConstant,
+            (dst, lhs, rhs) "[[FP{1}]], [FP{2}], [{3}]" when dstFrameIndirect and lhsFrame and rhsDirect,
+            (dst, lhs, rhs) "[[FP{1}]], [FP{2}], [FP{3}]" when dstFrameIndirect and lhsFrame and rhsFrame,
+            (dst, lhs, rhs) "[[FP{1}]], [FP{2}], [[{3}]]" when dstFrameIndirect and lhsFrame and rhsIndirect,
+            (dst, lhs, rhs) "[[FP{1}]], [FP{2}], [[FP{3}]]" when dstFrameIndirect and lhsFrame and rhsFrameIndirect,
+            (dst, lhs, rhs) "[[FP{1}]], [FP{2}], ({3})" when dstFrameIndirect and lhsFrame and rhsConstant,
+            (dst, lhs, rhs) "[[FP{1}]], [[{2}]], [{3}]" when dstFrameIndirect and lhsIndirect and rhsDirect,
+            (dst, lhs, rhs) "[[FP{1}]], [[{2}]], [FP{3}]" when dstFrameIndirect and lhsIndirect and rhsFrame,
+            (dst, lhs, rhs) "[[FP{1}]], [[{2}]], [[{3}]]" when dstFrameIndirect and lhsIndirect and rhsIndirect,
+            (dst, lhs, rhs) "[[FP{1}]], [[{2}]], [[FP{3}]]" when dstFrameIndirect and lhsIndirect and rhsFrameIndirect,
+            (dst, lhs, rhs) "[[FP{1}]], [[{2}]], ({3})" when dstFrameIndirect and lhsIndirect and rhsConstant,
+            (dst, lhs, rhs) "[[FP{1}]], [[FP{2}]], [{3}]" when dstFrameIndirect and lhsFrameIndirect and rhsDirect,
+            (dst, lhs, rhs) "[[FP{1}]], [[FP{2}]], [FP{3}]" when dstFrameIndirect and lhsFrameIndirect and rhsFrame,
+            (dst, lhs, rhs) "[[FP{1}]], [[FP{2}]], [[{3}]]" when dstFrameIndirect and lhsFrameIndirect and rhsIndirect,
+            (dst, lhs, rhs) "[[FP{1}]], [[FP{2}]], [[FP{3}]]" when dstFrameIndirect and lhsFrameIndirect and rhsFrameIndirect,
+            (dst, lhs, rhs) "[[FP{1}]], [[FP{2}]], ({3})" when dstFrameIndirect and lhsFrameIndirect and rhsConstant,
+            (dst, lhs, rhs) "[[FP{1}]], ({2}), [{3}]" when dstFrameIndirect and lhsConstant and rhsDirect,
+            (dst, lhs, rhs) "[[FP{1}]], ({2}), [FP{3}]" when dstFrameIndirect and lhsConstant and rhsFrame,
+            (dst, lhs, rhs) "[[FP{1}]], ({2}), [[{3}]]" when dstFrameIndirect and lhsConstant and rhsIndirect,
+            (dst, lhs, rhs) "[[FP{1}]], ({2}), [[FP{3}]]" when dstFrameIndirect and lhsConstant and rhsFrameIndirect,
+            (dst, lhs, rhs) "[[FP{1}]], ({2}), ({3})" when dstFrameIndirect and lhsConstant and rhsConstant;
+        format pair of
+            (dst, rhs) "[{1}], [{2}]" when dstDirect and rhsDirect,
+            (dst, rhs) "[{1}], [FP{2}]" when dstDirect and rhsFrame,
+            (dst, rhs) "[{1}], [[{2}]]" when dstDirect and rhsIndirect,
+            (dst, rhs) "[{1}], [[FP{2}]]" when dstDirect and rhsFrameIndirect,
+            (dst, rhs) "[{1}], ({2})" when dstDirect and rhsConstant,
+            (dst, rhs) "[FP{1}], [{2}]" when dstFrame and rhsDirect,
+            (dst, rhs) "[FP{1}], [FP{2}]" when dstFrame and rhsFrame,
+            (dst, rhs) "[FP{1}], [[{2}]]" when dstFrame and rhsIndirect,
+            (dst, rhs) "[FP{1}], [[FP{2}]]" when dstFrame and rhsFrameIndirect,
+            (dst, rhs) "[FP{1}], ({2})" when dstFrame and rhsConstant,
+            (dst, rhs) "[[{1}]], [{2}]" when dstIndirect and rhsDirect,
+            (dst, rhs) "[[{1}]], [FP{2}]" when dstIndirect and rhsFrame,
+            (dst, rhs) "[[{1}]], [[{2}]]" when dstIndirect and rhsIndirect,
+            (dst, rhs) "[[{1}]], [[FP{2}]]" when dstIndirect and rhsFrameIndirect,
+            (dst, rhs) "[[{1}]], ({2})" when dstIndirect and rhsConstant,
+            (dst, rhs) "[[FP{1}]], [{2}]" when dstFrameIndirect and rhsDirect,
+            (dst, rhs) "[[FP{1}]], [FP{2}]" when dstFrameIndirect and rhsFrame,
+            (dst, rhs) "[[FP{1}]], [[{2}]]" when dstFrameIndirect and rhsIndirect,
+            (dst, rhs) "[[FP{1}]], [[FP{2}]]" when dstFrameIndirect and rhsFrameIndirect,
+            (dst, rhs) "[[FP{1}]], ({2})" when dstFrameIndirect and rhsConstant;
+        format source of
+            (rhs) "[{1}]" when rhsDirect,
+            (rhs) "[FP{1}]" when rhsFrame,
+            (rhs) "[[{1}]]" when rhsIndirect,
+            (rhs) "[[FP{1}]]" when rhsFrameIndirect,
+            (rhs) "({1})" when rhsConstant;
+        mnemonic add64 for binary64 (...) triple when addition;
+        mnemonic udiv64 for binary64 (...) triple when quotient;
+        mnemonic urem64 for binary64 (...) triple when remainder;
+        mnemonic mov64 for copy (...) pair when wordCopy;
+        mnemonic mov32 for copy (...) pair when pointerCopy;
+        mnemonic out8 (...) source;
+        mnemonic setfp (value) "{1}";
+        mnemonic hlt();
+}
