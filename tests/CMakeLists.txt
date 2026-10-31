@@ -3,7 +3,7 @@ target_link_libraries(frontend_types_test PRIVATE fetor_frontend)
 add_test(NAME frontend_types COMMAND frontend_types_test)
 
 add_executable(results_test results.cpp)
-target_link_libraries(results_test PRIVATE fetor_frontend fetor_analysis fetor_utils)
+target_link_libraries(results_test PRIVATE fetor_frontend fetor_analysis fetor_dot)
 add_test(NAME results COMMAND results_test)
 
 add_executable(return_paths_test return_paths.cpp)
