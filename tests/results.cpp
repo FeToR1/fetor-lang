@@ -118,10 +118,11 @@ void checkGuard() {
         std::get<fetor::CallOp>(returned(graph, branch.trueTarget).value->data)
                 .function == "early",
         "A guard must return its own expression");
-    const auto& continuation = std::get<fetor::Computation>(
+    const auto& continuation = std::get<fetor::Execute>(
         graph.blocks.at(branch.falseTarget).terminator);
-    require(std::get<fetor::CallOp>(continuation.operation->data).function ==
-                    "later" &&
+    require(std::get<fetor::CallOp>(
+                std::get<fetor::OpPtr>(continuation.statement)->data)
+                        .function == "later" &&
                 std::get<fetor::CallOp>(
                     returned(graph, continuation.target).value->data)
                         .function == "final",
@@ -170,7 +171,7 @@ void checkBothBranches() {
                     returned(nestedGraph, inner.falseTarget).value->data)
                         .spelling == "20",
             "Nested results must finish the function");
-    const auto& work = std::get<fetor::Computation>(
+    const auto& work = std::get<fetor::Execute>(
         nestedGraph.blocks.at(outer.falseTarget).terminator);
     require(std::get<fetor::LiteralOp>(
                 returned(nestedGraph, work.target).value->data)
@@ -223,7 +224,7 @@ void checkDiscardAndDot() {
     auto discarded = analyze("function f() as int work(); 42 end function");
     const auto& discardedGraph = discarded.functions.at(0);
     require(count<fetor::Return>(discardedGraph) == 1 &&
-                count<fetor::Computation>(discardedGraph) == 1 &&
+                count<fetor::Execute>(discardedGraph) == 1 &&
                 count<fetor::Exit>(discardedGraph) == 0,
             "Discarding a value must continue to the final result");
 
@@ -257,7 +258,7 @@ void checkFibonacci() {
                 "Recursive calls inside a result must enter the call graph");
         const auto& branch =
             std::get<fetor::Branch>(graph.blocks.at(graph.entry).terminator);
-        require(std::get<fetor::LocalOp>(
+        require(std::get<fetor::LocalBinding>(
                     returned(graph, branch.trueTarget).value->data)
                         .name == "n",
                 "Incorrect Fibonacci base case");
@@ -284,7 +285,7 @@ void checkChain() {
     std::vector<fetor::LocalId> ids;
     fetor::forEachOperand(
         *returned(graph, graph.entry).value, [&](const fetor::Op& operand) {
-            ids.push_back(std::get<fetor::LocalOp>(operand.data).id);
+            ids.push_back(std::get<fetor::LocalBinding>(operand.data).id);
         });
     require(ids == graph.parameterIds,
             "Operand traversal must preserve source order");
@@ -327,15 +328,16 @@ void checkAssignmentTree() {
         const auto& outerAssignment = std::get<fetor::AssignOp>(operation.data);
         const auto& innerAssignment =
             std::get<fetor::AssignOp>(outerAssignment.value->data);
-        require(graph.parameterIds.size() == 3 &&
-                    std::get<fetor::LocalOp>(outerAssignment.target).id ==
-                        graph.parameterIds[0] &&
-                    std::get<fetor::LocalOp>(innerAssignment.target).id ==
-                        graph.parameterIds[1] &&
-                    std::get<fetor::LocalOp>(innerAssignment.value->data).id ==
-                        graph.parameterIds[2],
-                "The operation tree must keep assignment order and variable "
-                "bindings");
+        require(
+            graph.parameterIds.size() == 3 &&
+                std::get<fetor::LocalBinding>(outerAssignment.target).id ==
+                    graph.parameterIds[0] &&
+                std::get<fetor::LocalBinding>(innerAssignment.target).id ==
+                    graph.parameterIds[1] &&
+                std::get<fetor::LocalBinding>(innerAssignment.value->data).id ==
+                    graph.parameterIds[2],
+            "The operation tree must keep assignment order and variable "
+            "bindings");
     }
 
     auto grouped = parse(

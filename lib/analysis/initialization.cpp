@@ -51,8 +51,14 @@ class InitializationChecker {
                 predecessors_[target].push_back({id, trueEdge});
             });
             const auto& block = basicBlock.terminator;
-            if (const auto* computation = std::get_if<Computation>(&block)) {
-                collect(*computation->operation);
+            if (const auto* statement = std::get_if<Execute>(&block)) {
+                if (const auto* declaration =
+                        std::get_if<LocalDeclaration>(&statement->statement)) {
+                    for (const auto& local : declaration->variables)
+                        universe_.insert(local.id);
+                } else {
+                    collect(*std::get<OpPtr>(statement->statement));
+                }
             } else if (const auto* branch = std::get_if<Branch>(&block)) {
                 collect(*branch->condition);
             } else if (const auto* result = std::get_if<Return>(&block)) {
@@ -87,13 +93,11 @@ class InitializationChecker {
     std::unordered_set<const Op*> reported_;
 
     void collect(const Op& operation) {
-        if (const auto* local = std::get_if<LocalOp>(&operation.data))
+        if (const auto* local = std::get_if<LocalBinding>(&operation.data))
             universe_.insert(local->id);
-        if (const auto* declaration = std::get_if<DeclareOp>(&operation.data))
-            for (const auto& local : declaration->variables)
-                universe_.insert(local.id);
         if (const auto* assignment = std::get_if<AssignOp>(&operation.data))
-            if (const auto* local = std::get_if<LocalOp>(&assignment->target))
+            if (const auto* local =
+                    std::get_if<LocalBinding>(&assignment->target))
                 universe_.insert(local->id);
         forEachOperand(operation, [&](const Op& operand) { collect(operand); });
     }
@@ -109,8 +113,18 @@ class InitializationChecker {
     }
     Flow transfer(BlockId id, State state) {
         const auto& block = graph_.blocks[id].terminator;
-        if (const auto* computation = std::get_if<Computation>(&block)) {
-            state = evaluate(*computation->operation, std::move(state)).after();
+        if (const auto* statement = std::get_if<Execute>(&block)) {
+            if (const auto* declaration =
+                    std::get_if<LocalDeclaration>(&statement->statement)) {
+                // Each declaration starts a fresh local lifetime, also in
+                // loops.
+                for (const auto& local : declaration->variables)
+                    state.erase(local.id);
+            } else {
+                state = evaluate(*std::get<OpPtr>(statement->statement),
+                                 std::move(state))
+                            .after();
+            }
         } else if (const auto* branch = std::get_if<Branch>(&block)) {
             return evaluate(*branch->condition, std::move(state));
         } else if (const auto* result = std::get_if<Return>(&block)) {
@@ -119,7 +133,7 @@ class InitializationChecker {
         return {state, state};
     }
     State store(const AssignOp::Target& target, State state) {
-        if (const auto* local = std::get_if<LocalOp>(&target)) {
+        if (const auto* local = std::get_if<LocalBinding>(&target)) {
             state.insert(local->id);
             return state;
         }
@@ -130,12 +144,7 @@ class InitializationChecker {
         return state;
     }
     Flow evaluate(const Op& operation, State state) {
-        if (const auto* declaration = std::get_if<DeclareOp>(&operation.data)) {
-            // A declaration starts a fresh local lifetime on every loop
-            // iteration.
-            for (const auto& local : declaration->variables)
-                state.erase(local.id);
-        } else if (const auto* local = std::get_if<LocalOp>(&operation.data)) {
+        if (const auto* local = std::get_if<LocalBinding>(&operation.data)) {
             if (reporting_ && !state.count(local->id) &&
                 reported_.insert(&operation).second)
                 errors_.push_back({graph_.sourceName, operation.location,

@@ -13,17 +13,13 @@ namespace fetor {
 struct Op;
 using OpPtr = std::unique_ptr<Op>;
 
-struct LocalOp {
+struct LocalBinding {
     LocalId id;
     std::string name;
 };
 
 struct LiteralOp {
     std::string spelling;
-};
-
-struct DeclareOp {
-    std::vector<LocalOp> variables;
 };
 
 using UnaryOp = UnaryNode<Op>;
@@ -35,7 +31,7 @@ struct IndexOp {
 };
 
 struct AssignOp {
-    using Target = std::variant<LocalOp, IndexOp>;
+    using Target = std::variant<LocalBinding, IndexOp>;
     Target target;
     OpPtr value;
 };
@@ -46,14 +42,14 @@ struct CallOp {
 };
 
 struct Op {
-    using Data = std::variant<LocalOp, LiteralOp, DeclareOp, UnaryOp, ChainOp,
+    using Data = std::variant<LocalBinding, LiteralOp, UnaryOp, ChainOp,
                               IndexOp, AssignOp, CallOp>;
 
     Op(SourceLocation location, Type type, Data data)
         : location(location), type(std::move(type)), data(std::move(data)) {}
 
     SourceLocation location;
-    Type type;  // Result type, or the declared type for DeclareOp.
+    Type type;  // Result type.
     Data data;
 };
 
@@ -64,11 +60,9 @@ void forEachOperand(const IndexOp& index, Action action) {
 }
 
 template <typename Action>
-void forEachOperand(const LocalOp&, Action) {}
+void forEachOperand(const LocalBinding&, Action) {}
 template <typename Action>
 void forEachOperand(const LiteralOp&, Action) {}
-template <typename Action>
-void forEachOperand(const DeclareOp&, Action) {}
 template <typename Action>
 void forEachOperand(const AssignOp& assignment, Action action) {
     if (const auto* index = std::get_if<IndexOp>(&assignment.target))

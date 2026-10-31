@@ -47,7 +47,7 @@ std::string functionText(const Function& function) {
 }
 
 std::string label(const NameExpr& name) { return "name: " + name.name; }
-std::string label(const LocalOp& local) { return "name: " + local.name; }
+std::string label(const LocalBinding& local) { return "name: " + local.name; }
 std::string label(const LiteralExpr& literal) {
     return "literal: " + literal.spelling;
 }
@@ -59,7 +59,6 @@ std::string label(const AssignOp&) { return "operator: ="; }
 std::string label(const ApplyExpr&) { return "callOrIndexer"; }
 std::string label(const CallOp&) { return "call"; }
 std::string label(const IndexOp&) { return "index"; }
-std::string label(const DeclareOp&) { return "declare"; }
 template <typename T>
 std::string label(const UnaryNode<T>& unary) {
     return std::string("unary: ") + spelling(unary.operation);
@@ -83,6 +82,16 @@ class DotWriter : public Visitor {
         return std::visit(
             [&](const auto& node) { return write(node, operation.type); },
             operation.data);
+    }
+
+    std::size_t write(const OpPtr& operation) { return write(*operation); }
+
+    std::size_t write(const LocalDeclaration& declaration) {
+        const auto id = node("declare as " + declaration.type.toString());
+        for (std::size_t i = 0; i < declaration.variables.size(); ++i)
+            edge(id, write(declaration.variables[i], declaration.type),
+                 "operand " + std::to_string(i + 1));
+        return id;
     }
 
     void visit(const Program& program) override {
@@ -173,14 +182,8 @@ class DotWriter : public Visitor {
         return id;
     }
 
-    void children(std::size_t, const LocalOp&, const Type&) {}
+    void children(std::size_t, const LocalBinding&, const Type&) {}
     void children(std::size_t, const LiteralOp&, const Type&) {}
-    void children(std::size_t id, const DeclareOp& declaration,
-                  const Type& type) {
-        for (std::size_t i = 0; i < declaration.variables.size(); ++i)
-            edge(id, write(declaration.variables[i], type),
-                 "operand " + std::to_string(i + 1));
-    }
     void children(std::size_t id, const UnaryOp& unary, const Type&) {
         operand(id, *unary.operand, "operand 1");
     }
@@ -239,15 +242,15 @@ void writeDot(const FunctionCFG& graph, std::ostream& output) {
         output << "  subgraph cluster_b" << id << " {\n"
                << "    label=\"\";\n"
                << "    b" << id << " [shape=box, label=\"B" << id << "\"];\n";
-        auto operation = [&](const Op& tree, const std::string& role) {
+        auto operation = [&](const auto& tree, const std::string& role) {
             const auto root = writer.write(tree);
             output << "    b" << id << " -> n" << root
                    << " [style=dashed, arrowhead=none, label=\"" << role
                    << "\"];\n";
         };
-        if (const auto* computation =
-                std::get_if<Computation>(&block.terminator))
-            operation(*computation->operation, "operation");
+        if (const auto* statement = std::get_if<Execute>(&block.terminator))
+            std::visit([&](const auto& node) { operation(node, "statement"); },
+                       statement->statement);
         else if (const auto* branch = std::get_if<Branch>(&block.terminator))
             operation(*branch->condition, "condition");
         else if (const auto* result = std::get_if<Return>(&block.terminator))
@@ -259,9 +262,8 @@ void writeDot(const FunctionCFG& graph, std::ostream& output) {
             output << "  b" << id << " -> " << target
                    << " [penwidth=2, label=\"" << label << "\"];\n";
         };
-        if (const auto* computation =
-                std::get_if<Computation>(&block.terminator)) {
-            transition(targetName(computation->target));
+        if (const auto* statement = std::get_if<Execute>(&block.terminator)) {
+            transition(targetName(statement->target));
         } else if (const auto* jump = std::get_if<Jump>(&block.terminator)) {
             transition(targetName(jump->target));
         } else if (const auto* branch =

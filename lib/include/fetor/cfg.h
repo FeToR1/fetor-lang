@@ -21,8 +21,16 @@ struct Jump {
     BlockId target;
 };
 
-struct Computation {
-    std::unique_ptr<Op> operation;
+struct LocalDeclaration {
+    SourceLocation location;
+    Type type;
+    std::vector<LocalBinding> variables;
+};
+
+using Statement = std::variant<LocalDeclaration, OpPtr>;
+
+struct Execute {
+    Statement statement;
     BlockId target;
 };
 
@@ -39,7 +47,7 @@ struct Branch {
 struct BasicBlock {
     // Return evaluates a result and has no successor; Exit is valueless
     // fallthrough.
-    std::variant<Exit, Computation, Jump, Branch, Return> terminator;
+    std::variant<Exit, Execute, Jump, Branch, Return> terminator;
 };
 
 struct FunctionCFG {

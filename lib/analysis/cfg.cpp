@@ -36,7 +36,7 @@ class CFGBuilder : public Visitor {
                const detail::ExpressionTypes& types,
                const detail::DeclarationBindings& declarations,
                std::vector<AnalysisError>& errors)
-        : errors_(errors), ops_(types, declarations) {
+        : errors_(errors), ops_(types), declarations_(declarations) {
         graph_.sourceName = sourceName;
         graph_.function = &function;
     }
@@ -55,11 +55,15 @@ class CFGBuilder : public Visitor {
     }
 
     void visit(const Declaration& declaration) override {
-        compute(ops_.build(declaration));
+        LocalDeclaration local{declaration.location, declaration.type, {}};
+        const auto& bindings = declarations_.at(&declaration);
+        for (std::size_t i = 0; i < declaration.names.size(); ++i)
+            local.variables.push_back({bindings.at(i), declaration.names[i]});
+        append(std::move(local));
     }
 
     void visit(const Expression& expression) override {
-        compute(ops_.build(expression));
+        append(ops_.build(expression));
     }
 
     void visit(const Result& result) override {
@@ -106,6 +110,7 @@ class CFGBuilder : public Visitor {
     std::vector<AnalysisError>& errors_;
     FunctionCFG graph_;
     detail::OpBuilder ops_;
+    const detail::DeclarationBindings& declarations_;
     BlockId next_ = 0;  // Entry of the continuation already built.
     std::vector<BlockId> breakTargets_;
 
@@ -121,8 +126,8 @@ class CFGBuilder : public Visitor {
         return next_;
     }
 
-    void compute(std::unique_ptr<Op> operation) {
-        next_ = addBlock(Computation{std::move(operation), next_});
+    void append(Statement statement) {
+        next_ = addBlock(Execute{std::move(statement), next_});
     }
 };
 

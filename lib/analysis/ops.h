@@ -5,18 +5,14 @@
 
 namespace fetor::detail {
 
-// Converts AST expressions and declarations into owned operation trees.
+// Converts AST expressions into owned operation trees.
 class OpBuilder {
    public:
-    OpBuilder(const ExpressionTypes& types,
-              const DeclarationBindings& declarations)
-        : types_(types), declarations_(declarations) {}
-    std::unique_ptr<Op> build(const Declaration& declaration) const;
+    explicit OpBuilder(const ExpressionTypes& types) : types_(types) {}
     std::unique_ptr<Op> build(const Expression& expression) const;
 
    private:
     const ExpressionTypes& types_;
-    const DeclarationBindings& declarations_;
 };
 
 }  // namespace fetor::detail

@@ -8,8 +8,8 @@ namespace fetor::detail {
 // The second argument is false only for a branch's false edge.
 template <typename Block, typename Action>
 void forEachTarget(Block& block, Action action) {
-    if (auto* computation = std::get_if<Computation>(&block.terminator)) {
-        action(computation->target, true);
+    if (auto* statement = std::get_if<Execute>(&block.terminator)) {
+        action(statement->target, true);
     } else if (auto* jump = std::get_if<Jump>(&block.terminator)) {
         action(jump->target, true);
     } else if (auto* branch = std::get_if<Branch>(&block.terminator)) {

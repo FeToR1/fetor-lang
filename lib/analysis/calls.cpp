@@ -25,12 +25,13 @@ CallGraph buildCallGraph(const AnalysisResult& analysis) {
     }
     for (const auto& function : analysis.functions) {
         for (const auto& block : function.blocks) {
-            if (const auto* computation =
-                    std::get_if<Computation>(&block.terminator))
-                collectCalls(*computation->operation, function.function->name,
-                             result);
-            else if (const auto* branch =
-                         std::get_if<Branch>(&block.terminator))
+            if (const auto* statement =
+                    std::get_if<Execute>(&block.terminator)) {
+                if (const auto* operation =
+                        std::get_if<OpPtr>(&statement->statement))
+                    collectCalls(**operation, function.function->name, result);
+            } else if (const auto* branch =
+                           std::get_if<Branch>(&block.terminator))
                 collectCalls(*branch->condition, function.function->name,
                              result);
             else if (const auto* returned =

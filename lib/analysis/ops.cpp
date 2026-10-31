@@ -8,8 +8,8 @@ struct LowerExpression {
     const ExpressionInfo& info;
 
     Op::Data operator()(const NameExpr& name) const {
-        return LocalOp{std::get<ExpressionInfo::Variable>(info.category).id,
-                       name.name};
+        return LocalBinding{
+            std::get<ExpressionInfo::Variable>(info.category).id, name.name};
     }
     Op::Data operator()(const LiteralExpr& literal) const {
         return LiteralOp{literal.spelling};
@@ -29,7 +29,7 @@ struct LowerExpression {
     Op::Data operator()(const AssignExpr& assignment) const {
         auto target = ops.build(*assignment.target);
         auto value = ops.build(*assignment.value);
-        if (auto* local = std::get_if<LocalOp>(&target->data))
+        if (auto* local = std::get_if<LocalBinding>(&target->data))
             return AssignOp{std::move(*local), std::move(value)};
         return AssignOp{std::move(std::get<IndexOp>(target->data)),
                         std::move(value)};
@@ -46,15 +46,6 @@ struct LowerExpression {
 };
 
 }  // namespace
-
-OpPtr OpBuilder::build(const Declaration& declaration) const {
-    DeclareOp result;
-    const auto& bindings = declarations_.at(&declaration);
-    for (std::size_t i = 0; i < declaration.names.size(); ++i)
-        result.variables.push_back({bindings.at(i), declaration.names[i]});
-    return std::make_unique<Op>(declaration.location, declaration.type,
-                                std::move(result));
-}
 
 OpPtr OpBuilder::build(const Expression& expression) const {
     const auto& info = types_.at(&expression);

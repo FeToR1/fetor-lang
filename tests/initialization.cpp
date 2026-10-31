@@ -150,7 +150,7 @@ void checkDiagnosticAndRecovery() {
 std::unique_ptr<fetor::Op> variable(fetor::LocalId id) {
     return std::make_unique<fetor::Op>(fetor::SourceLocation{1, 0},
                                        fetor::Type{fetor::TypeKind::Int},
-                                       fetor::LocalOp{id, "value"});
+                                       fetor::LocalBinding{id, "value"});
 }
 
 void checkCfgBoundary() {
@@ -175,14 +175,13 @@ void checkCfgBoundary() {
     const auto location = fetor::SourceLocation{1, 0};
     auto assignment = std::make_unique<fetor::Op>(
         location, type,
-        fetor::AssignOp{fetor::LocalOp{91, "value"},
+        fetor::AssignOp{fetor::LocalBinding{91, "value"},
                         std::make_unique<fetor::Op>(location, type,
                                                     fetor::LiteralOp{"1"})});
-    graph.blocks.push_back({fetor::Computation{std::move(assignment), 2}});
+    graph.blocks.push_back({fetor::Execute{std::move(assignment), 2}});
     // A dead predecessor must not remove a fact established on the live path.
-    auto declaration = std::make_unique<fetor::Op>(
-        location, type, fetor::DeclareOp{{fetor::LocalOp{91, "value"}}});
-    graph.blocks.push_back({fetor::Computation{std::move(declaration), 2}});
+    graph.blocks.push_back({fetor::Execute{
+        fetor::LocalDeclaration{location, type, {{91, "value"}}}, 2}});
     graph.blocks.push_back({fetor::Return{variable(91)}});
     errors.clear();
     fetor::detail::checkInitialization(graph, errors);
