@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "fetor/cfg.h"
+#include "fetor/codegen.h"
 #include "fetor/dot.h"
 #include "fetor/parse.h"
 
@@ -16,12 +17,14 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr const char* usage =
-    "Usage: fetor [--ast] [-o directory] <input.fed>...\n";
+    "Usage: fetor [--ast | --asm file] [--cfg] [-o directory] <input.fed>...\n";
 
 struct Options {
     std::vector<fs::path> inputs;
     fs::path outputDirectory;
+    fs::path assemblyFile;
     bool ast = false;
+    bool cfg = false;
 };
 
 Options parseArguments(int argc, char* argv[]) {
@@ -33,6 +36,12 @@ Options parseArguments(int argc, char* argv[]) {
             positional = true;
         } else if (!positional && argument == "--ast") {
             options.ast = true;
+        } else if (!positional && argument == "--asm") {
+            if (++i == argc || std::string(argv[i]).empty())
+                throw std::runtime_error("--asm requires an output file");
+            options.assemblyFile = argv[i];
+        } else if (!positional && argument == "--cfg") {
+            options.cfg = true;
         } else if (!positional && argument == "-o") {
             if (++i == argc || std::string(argv[i]).empty())
                 throw std::runtime_error("-o requires an output directory");
@@ -45,6 +54,12 @@ Options parseArguments(int argc, char* argv[]) {
     }
     if (options.inputs.empty())
         throw std::runtime_error("At least one input file is required");
+    if (options.ast && (!options.assemblyFile.empty() || options.cfg))
+        throw std::runtime_error(
+            "--ast cannot be combined with --asm or --cfg");
+    if (!options.assemblyFile.empty() && !options.cfg &&
+        !options.outputDirectory.empty())
+        throw std::runtime_error("-o requires --cfg when using --asm");
     return options;
 }
 
@@ -90,18 +105,32 @@ void printErrors(const std::vector<fetor::AnalysisError>& errors) {
                   << error.location.column + 1 << ": " << error.message << '\n';
 }
 
-template <typename Graph>
-void writeGraph(const Graph& graph, const fs::path& path,
-                std::set<fs::path>& outputs) {
+template <typename Write>
+void writeOutput(const fs::path& path, std::set<fs::path>& outputs,
+                 Write write) {
+    if (fs::exists(path)) {
+        for (const auto& existing : outputs)
+            if (fs::exists(existing) && fs::equivalent(path, existing))
+                throw std::runtime_error("Output name collision: " +
+                                         path.string());
+    }
     if (!outputs.insert(fs::absolute(path).lexically_normal()).second)
         throw std::runtime_error("Output name collision: " + path.string());
+    if (!path.parent_path().empty()) fs::create_directories(path.parent_path());
     std::ofstream output(path);
     if (!output)
         throw std::runtime_error("Cannot open output file: " + path.string());
-    fetor::writeDot(graph, output);
+    write(output);
     output.close();
     if (!output)
         throw std::runtime_error("Cannot write output file: " + path.string());
+}
+
+template <typename Graph>
+void writeGraph(const Graph& graph, const fs::path& path,
+                std::set<fs::path>& outputs) {
+    writeOutput(path, outputs,
+                [&](std::ostream& output) { fetor::writeDot(graph, output); });
 }
 
 fs::path outputPath(const fs::path& source, const fs::path& directory,
@@ -111,9 +140,8 @@ fs::path outputPath(const fs::path& source, const fs::path& directory,
 }
 
 bool writeAsts(const std::vector<fetor::SourceFile>& files,
-               const fs::path& directory) {
+               const fs::path& directory, std::set<fs::path>& outputs) {
     bool success = true;
-    std::set<fs::path> outputs;
     for (const auto& file : files) {
         try {
             writeGraph(*file.tree, outputPath(file.name, directory, ".ast.dot"),
@@ -137,9 +165,8 @@ fs::path callGraphPath(const fetor::AnalysisResult& analysis,
 }
 
 bool writeGraphs(const fetor::AnalysisResult& analysis,
-                 const fs::path& outputDirectory) {
+                 const fs::path& outputDirectory, std::set<fs::path>& outputs) {
     bool success = true;
-    std::set<fs::path> outputs;
     for (const auto& graph : analysis.functions) {
         try {
             writeGraph(graph,
@@ -177,19 +204,40 @@ int main(int argc, char* argv[]) {
     }
     try {
         const auto options = parseArguments(argc, argv);
+        std::set<fs::path> outputs;
+        for (const auto& input : options.inputs)
+            outputs.insert(fs::absolute(input).lexically_normal());
         if (!options.outputDirectory.empty())
             fs::create_directories(options.outputDirectory);
 
         auto input = readFiles(options.inputs);
         if (options.ast) {
             const bool written =
-                writeAsts(input.files, options.outputDirectory);
+                writeAsts(input.files, options.outputDirectory, outputs);
             return input.success && written ? 0 : 1;
         }
         auto analysis = fetor::analyze(std::move(input.files));
         printErrors(analysis.errors);
-        const bool written = writeGraphs(analysis, options.outputDirectory);
-        return input.success && analysis.errors.empty() && written ? 0 : 1;
+        bool success = input.success && analysis.errors.empty();
+        if (!options.assemblyFile.empty() && success) {
+            const auto generated = fetor::generate(analysis);
+            if (const auto* image =
+                    std::get_if<fetor::vm::ProgramImage>(&generated)) {
+                writeOutput(options.assemblyFile, outputs,
+                            [&](std::ostream& output) {
+                                fetor::vm::writeAssembly(*image, output);
+                            });
+            } else {
+                printErrors(
+                    std::get<std::vector<fetor::AnalysisError>>(generated));
+                success = false;
+            }
+        }
+        if (options.assemblyFile.empty() || options.cfg) {
+            if (!writeGraphs(analysis, options.outputDirectory, outputs))
+                success = false;
+        }
+        return success ? 0 : 1;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

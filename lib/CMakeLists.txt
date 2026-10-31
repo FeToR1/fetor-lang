@@ -5,3 +5,6 @@ add_subdirectory(dot)
 
 add_library(fetor_analysis STATIC analysis/cfg.cpp analysis/ops.cpp analysis/calls.cpp analysis/types.cpp analysis/initialization.cpp)
 target_include_directories(fetor_analysis PUBLIC "${FETOR_PUBLIC_INCLUDE_DIR}")
+
+add_library(fetor_backend STATIC backend/codegen.cpp backend/image.cpp)
+target_include_directories(fetor_backend PUBLIC "${FETOR_PUBLIC_INCLUDE_DIR}")
