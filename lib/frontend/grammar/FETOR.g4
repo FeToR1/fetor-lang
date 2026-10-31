@@ -26,6 +26,7 @@ statement
     | whileStatement
     | doStatement
     | breakStatement
+    | printStatement
     | expressionStatement
     ;
 
@@ -35,6 +36,7 @@ ifStatement: IF expr THEN block (ELSE block)? END IF;
 whileStatement: WHILE expr block WEND;
 doStatement: DO block LOOP (WHILE | UNTIL) expr;
 breakStatement: BREAK;
+printStatement: PRINT LPAREN expr RPAREN ';';
 expressionStatement: expr ';';
 
 expr: assignmentExpr;
@@ -81,6 +83,7 @@ DO: 'do';
 LOOP: 'loop';
 UNTIL: 'until';
 BREAK: 'break';
+PRINT: 'print';
 
 BOOL: 'bool';
 BYTE: 'byte';

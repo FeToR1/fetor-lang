@@ -70,6 +70,10 @@ class CFGBuilder : public Visitor {
         next_ = addBlock(Return{ops_.build(*result.value)});
     }
 
+    void visit(const Print& print) override {
+        append(PrintValue{ops_.build(*print.value)});
+    }
+
     void visit(const If& branch) override {
         const auto afterBlock = next_;
         const auto thenBlock = build(branch.thenBody, afterBlock);

@@ -29,6 +29,7 @@ struct If;
 struct Loop;
 struct Break;
 struct Result;
+struct Print;
 struct Expression;
 
 struct Visitor {
@@ -41,6 +42,7 @@ struct Visitor {
     virtual void visit(const Loop&) = 0;
     virtual void visit(const Break&) = 0;
     virtual void visit(const Result&) = 0;
+    virtual void visit(const Print&) = 0;
     virtual void visit(const Expression&) = 0;
 };
 
@@ -146,6 +148,11 @@ void forEachOperand(const Expression& expression, Action action) {
 
 // A block's final expression without ';' completes the enclosing function.
 struct Result : Visitable<Result> {
+    using Visitable::Visitable;
+    std::unique_ptr<Expression> value;
+};
+
+struct Print : Visitable<Print> {
     using Visitable::Visitable;
     std::unique_ptr<Expression> value;
 };

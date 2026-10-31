@@ -58,6 +58,10 @@ class Type {
     std::vector<std::size_t> arrayRanks;  // int()(,) has ranks {1, 2}.
 
     bool isArray() const { return !arrayRanks.empty(); }
+    bool isBuiltinScalar() const {
+        const auto* builtin = std::get_if<TypeKind>(&base_);
+        return !isArray() && builtin && *builtin != TypeKind::Undefined;
+    }
     bool isScalar(TypeKind expected) const {
         const auto* builtin = std::get_if<TypeKind>(&base_);
         return !isArray() && builtin && expected != TypeKind::Undefined &&

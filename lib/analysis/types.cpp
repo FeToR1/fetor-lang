@@ -110,6 +110,12 @@ class TypeChecker : public Visitor {
                "function result");
     }
     void visit(const Expression& expression) override { infer(expression); }
+    void visit(const Print& print) override {
+        const auto value = infer(*print.value);
+        if (value && !value->type.isBuiltinScalar())
+            error(*print.value, "Printing is not yet supported for " +
+                                    value->type.toString());
+    }
     void visit(const Declaration& declaration) override {
         auto& bindings = declarations_[&declaration];
         for (const auto& name : declaration.names) {

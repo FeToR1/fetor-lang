@@ -49,6 +49,7 @@ void checkInitialized() {
              "x",
              "dim x as int do do x = 1; loop while flag loop until flag x",
              "dim x as int use(x = 1); x",
+             "dim x as int print(x = 1); x",
              "dim x as int sink(x = 1, x); x",
              "dim i as int data(i) = (i = 1); i",
              "dim array as int() array = data; array(0) = 1; array(0)",
@@ -78,6 +79,7 @@ void checkUninitialized() {
     for (const auto& [body, variable] :
          std::vector<std::pair<std::string, std::string>>{
              {"dim x as int x", "x"},
+             {"dim x as int print(x); 0", "x"},
              {"dim x as int x = x + 1; x", "x"},
              {"dim x, y as int x = 1; y", "y"},
              {"dim x as int if flag then x = 1; end if x", "x"},

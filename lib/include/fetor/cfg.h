@@ -27,7 +27,11 @@ struct LocalDeclaration {
     std::vector<LocalBinding> variables;
 };
 
-using Statement = std::variant<LocalDeclaration, OpPtr>;
+struct PrintValue {
+    OpPtr value;
+};
+
+using Statement = std::variant<LocalDeclaration, OpPtr, PrintValue>;
 
 struct Execute {
     Statement statement;

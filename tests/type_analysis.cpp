@@ -47,6 +47,19 @@ void invalid(const std::string& source, const std::string& message) {
 }
 
 void checkPrimitives() {
+    const auto printCall = analyze(
+        "function value() as int function main() as int print(value()); 0 end "
+        "function");
+    require(printCall.errors.empty() &&
+                printCall.callGraph.edges.count({"main", "value"}) == 1,
+            "Print operands must contribute calls to the call graph");
+    for (const std::string name :
+         {"bool", "byte", "int", "uint", "long", "ulong", "char", "string"})
+        valid("function f(x as " + name + ") as int print(x); 0 end function");
+    invalid("function f(x as int()) as int print(x); 0 end function",
+            "Printing is not yet supported");
+    invalid("function f(x as Record) as int print(x); 0 end function",
+            "Printing is not yet supported");
     for (const std::string name : {"bool", "byte", "int", "uint", "long",
                                    "ulong", "char", "string", "Record"})
         valid("function identity(x as " + name + ") as " + name +

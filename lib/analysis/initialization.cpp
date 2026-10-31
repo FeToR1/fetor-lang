@@ -101,6 +101,7 @@ class InitializationChecker {
     }
     void collect(const Branch& branch) { collect(branch.condition); }
     void collect(const Return& result) { collect(result.value); }
+    void collect(const PrintValue& print) { collect(print.value); }
     void collect(const Exit&) {}
     void collect(const Jump&) {}
 
@@ -138,6 +139,9 @@ class InitializationChecker {
     }
     Flow transfer(const Return& result, State state) {
         return transfer(result.value, std::move(state));
+    }
+    Flow transfer(const PrintValue& print, State state) {
+        return transfer(print.value, std::move(state));
     }
     Flow transfer(const Exit&, State state) { return {state, state}; }
     Flow transfer(const Jump&, State state) { return {state, state}; }

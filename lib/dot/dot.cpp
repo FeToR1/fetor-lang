@@ -87,6 +87,12 @@ class DotWriter : public Visitor {
 
     std::size_t write(const OpPtr& operation) { return write(*operation); }
 
+    std::size_t write(const PrintValue& print) {
+        const auto id = node("print");
+        edge(id, write(print.value), "value");
+        return id;
+    }
+
     std::size_t write(const LocalDeclaration& declaration) {
         const auto id = node("declare as " + declaration.type.toString());
         for (std::size_t i = 0; i < declaration.variables.size(); ++i)
@@ -140,6 +146,11 @@ class DotWriter : public Visitor {
     void visit(const Result& result) override {
         const auto id = node("result");
         edge(id, *result.value, "value");
+    }
+
+    void visit(const Print& print) override {
+        const auto id = node("print");
+        edge(id, *print.value, "value");
     }
 
     void visit(const Expression& expression) override {
