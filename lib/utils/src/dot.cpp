@@ -4,6 +4,7 @@
 #include <string>
 
 #include "fetor/cfg.h"
+#include "fetor/utils/overloaded.h"
 
 namespace fetor {
 namespace {
@@ -248,13 +249,23 @@ void writeDot(const FunctionCFG& graph, std::ostream& output) {
                    << " [style=dashed, arrowhead=none, label=\"" << role
                    << "\"];\n";
         };
-        if (const auto* statement = std::get_if<Execute>(&block.terminator))
-            std::visit([&](const auto& node) { operation(node, "statement"); },
-                       statement->statement);
-        else if (const auto* branch = std::get_if<Branch>(&block.terminator))
-            operation(*branch->condition, "condition");
-        else if (const auto* result = std::get_if<Return>(&block.terminator))
-            operation(*result->value, "value");
+        std::visit(
+            Overloaded{
+                [&](const Execute& execution) {
+                    std::visit(
+                        [&](const auto& node) { operation(node, "statement"); },
+                        execution.statement);
+                },
+                [&](const Branch& branch) {
+                    operation(*branch.condition, "condition");
+                },
+                [&](const Return& result) {
+                    operation(*result.value, "value");
+                },
+                [](const Exit&) {},
+                [](const Jump&) {},
+            },
+            block.terminator);
         output << "  }\n";
 
         auto transition = [&](const std::string& target,
@@ -262,17 +273,20 @@ void writeDot(const FunctionCFG& graph, std::ostream& output) {
             output << "  b" << id << " -> " << target
                    << " [penwidth=2, label=\"" << label << "\"];\n";
         };
-        if (const auto* statement = std::get_if<Execute>(&block.terminator)) {
-            transition(targetName(statement->target));
-        } else if (const auto* jump = std::get_if<Jump>(&block.terminator)) {
-            transition(targetName(jump->target));
-        } else if (const auto* branch =
-                       std::get_if<Branch>(&block.terminator)) {
-            transition(targetName(branch->trueTarget), "true");
-            transition(targetName(branch->falseTarget), "false");
-        } else {
-            transition("exit", "return");
-        }
+        std::visit(
+            Overloaded{
+                [&](const Execute& execution) {
+                    transition(targetName(execution.target));
+                },
+                [&](const Jump& jump) { transition(targetName(jump.target)); },
+                [&](const Branch& branch) {
+                    transition(targetName(branch.trueTarget), "true");
+                    transition(targetName(branch.falseTarget), "false");
+                },
+                [&](const Return&) { transition("exit", "return"); },
+                [](const Exit&) {},
+            },
+            block.terminator);
     }
     output << "}\n";
 }

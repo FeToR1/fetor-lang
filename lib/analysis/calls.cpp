@@ -3,16 +3,27 @@
 namespace fetor {
 namespace {
 
-void collectCalls(const Op& operation, const std::string& caller,
-                  CallGraph& graph) {
-    if (const auto* call = std::get_if<CallOp>(&operation.data)) {
-        graph.functions.insert(call->function);
-        graph.edges.emplace(caller, call->function);
+struct CallCollector {
+    const std::string& caller;
+    CallGraph& graph;
+
+    void operator()(const Op& operation) const {
+        if (const auto* call = std::get_if<CallOp>(&operation.data)) {
+            graph.functions.insert(call->function);
+            graph.edges.emplace(caller, call->function);
+        }
+        forEachOperand(operation, [&](const Op& operand) { (*this)(operand); });
     }
-    forEachOperand(operation, [&](const Op& operand) {
-        collectCalls(operand, caller, graph);
-    });
-}
+    void operator()(const OpPtr& operation) const { (*this)(*operation); }
+    void operator()(const Execute& execution) const {
+        std::visit(*this, execution.statement);
+    }
+    void operator()(const Branch& branch) const { (*this)(branch.condition); }
+    void operator()(const Return& result) const { (*this)(result.value); }
+    void operator()(const LocalDeclaration&) const {}
+    void operator()(const Exit&) const {}
+    void operator()(const Jump&) const {}
+};
 
 }  // namespace
 
@@ -24,20 +35,9 @@ CallGraph buildCallGraph(const AnalysisResult& analysis) {
             result.functions.insert(function->name);
     }
     for (const auto& function : analysis.functions) {
-        for (const auto& block : function.blocks) {
-            if (const auto* statement =
-                    std::get_if<Execute>(&block.terminator)) {
-                if (const auto* operation =
-                        std::get_if<OpPtr>(&statement->statement))
-                    collectCalls(**operation, function.function->name, result);
-            } else if (const auto* branch =
-                           std::get_if<Branch>(&block.terminator))
-                collectCalls(*branch->condition, function.function->name,
-                             result);
-            else if (const auto* returned =
-                         std::get_if<Return>(&block.terminator))
-                collectCalls(*returned->value, function.function->name, result);
-        }
+        const CallCollector collect{function.function->name, result};
+        for (const auto& block : function.blocks)
+            std::visit(collect, block.terminator);
     }
     return result;
 }
