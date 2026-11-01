@@ -39,8 +39,8 @@ enum class Comparison {
     UnsignedGreaterEqual
 };
 struct Compare64 {
-    Comparison comparison;
     FrameSlot target;
+    Comparison comparison;
     Operand left, right;
 };
 struct CodeLabel {

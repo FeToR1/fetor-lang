@@ -1,9 +1,11 @@
 #include "fetor/codegen.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -17,12 +19,25 @@ void require(bool condition, const std::string& message) {
     if (!condition) throw std::runtime_error(message);
 }
 
-fetor::GenerationResult compile(const std::string& source) {
+fetor::AnalysisResult analyze(const std::string& source) {
     auto parsed = fetor::parse(source);
     require(parsed.tree && parsed.errors.empty(), "Cannot parse test input");
     std::vector<fetor::SourceFile> files;
     files.push_back({"codegen.fed", std::move(parsed.tree)});
-    return fetor::generate(fetor::analyze(std::move(files)));
+    return fetor::analyze(std::move(files));
+}
+
+fetor::GenerationResult compile(const std::string& source) {
+    return fetor::generate(analyze(source));
+}
+
+std::vector<fetor::vm::Instruction> instructions(
+    const fetor::vm::ProgramImage& image) {
+    std::vector<fetor::vm::Instruction> result;
+    for (const auto& fragment : image.code)
+        result.insert(result.end(), fragment.instructions.begin(),
+                      fragment.instructions.end());
+    return result;
 }
 
 fetor::vm::ProgramImage expression(const std::string& expression) {
@@ -48,8 +63,9 @@ void checkListing() {
     fetor::vm::writeAssembly(image, output);
     require(output.str() ==
                 "[section name=program, bank=Code, start=0]\n"
-                "main_b0:\n"
+                "main_entry:\n"
                 "    setfp 0\n"
+                "main_b0:\n"
                 "    add64 [FP+0], (const_0), (const_1)\n"
                 "    setrv64 [FP+0]\n"
                 "    hlt\n"
@@ -60,7 +76,7 @@ void checkListing() {
                 "frame: resb 8\n",
             "Unexpected assembly for 20 + 22");
     std::uint32_t size = 0;
-    for (const auto& instruction : image.code.at(0).instructions)
+    for (const auto& instruction : instructions(image))
         size += fetor::vm::instructionSize(instruction);
     require(size == 27 && image.data.at(0).bytes == 8,
             "Instruction sizes and temporary storage must match the VM");
@@ -80,7 +96,7 @@ void checkControlInstructions() {
     image.code.push_back(
         {"check",
          {
-             Compare64{Comparison::SignedLessEqual, {8}, left, right},
+             Compare64{{8}, Comparison::SignedLessEqual, left, right},
              JumpIfNonzero{FrameSlot{8}, {"body"}},
              Jump{{"done"}},
          }});
@@ -105,10 +121,11 @@ void checkControlInstructions() {
 void checkGrouping() {
     const auto flat = expression("1 + 2 + 3");
     const auto nested = expression("1 + (2 + 3)");
-    const auto& flatLast =
-        std::get<fetor::vm::Add64>(flat.code.at(0).instructions.at(2));
+    const auto flatInstructions = instructions(flat),
+               nestedInstructions = instructions(nested);
+    const auto& flatLast = std::get<fetor::vm::Add64>(flatInstructions.at(2));
     const auto& nestedLast =
-        std::get<fetor::vm::Add64>(nested.code.at(0).instructions.at(2));
+        std::get<fetor::vm::Add64>(nestedInstructions.at(2));
     require(std::get<fetor::vm::FrameSlot>(flatLast.left).offset == 0 &&
                 std::get<fetor::vm::ConstantRef>(flatLast.right).name ==
                     "const_2" &&
@@ -130,8 +147,8 @@ void checkConstants() {
                 literal.data.empty(),
             "A full 64-bit VM constant needs neither truncation nor a "
             "temporary slot");
-    const auto& result =
-        std::get<fetor::vm::SetRV64>(literal.code.at(0).instructions.at(1));
+    const auto result =
+        std::get<fetor::vm::SetRV64>(instructions(literal).at(1));
     require(std::holds_alternative<fetor::vm::ConstantRef>(result.value),
             "A literal result can be loaded directly into RV");
     const auto decimal = expression("18446744073709551615");
@@ -152,13 +169,12 @@ void checkConstants() {
 }
 
 void checkStageBoundary() {
-    rejects("function main() as int 2 * 3 end function", "only addition");
-    rejects("function main() as int !true; 0 end function",
+    rejects("function main() as int 2 * 3 end function",
+            "Unsupported binary operator");
+    rejects("function main() as int ~1 end function",
             "Unsupported unary operator");
     rejects("function work() as int function main() as int work() end function",
             "Unsupported expression");
-    rejects("function main() as int if true then 1 else 2 end if end function",
-            "straight-line");
     rejects("function main(x as int) as int 1 end function", "main() as int");
     rejects("function main() as bool true end function", "main() as int");
     rejects("function other() as int 1 end function", "Entry function 'main'");
@@ -213,11 +229,8 @@ void checkIntegerPrintFormats() {
     for (const auto kind :
          {fetor::TypeKind::Byte, fetor::TypeKind::Int, fetor::TypeKind::UInt,
           fetor::TypeKind::Long, fetor::TypeKind::ULong}) {
-        auto parsed =
-            fetor::parse("function main() as int print(42); 0 end function");
-        std::vector<fetor::SourceFile> files;
-        files.push_back({"typed.fed", std::move(parsed.tree)});
-        auto analysis = fetor::analyze(std::move(files));
+        auto analysis =
+            analyze("function main() as int print(42); 0 end function");
         auto& graph = analysis.functions.at(0);
         auto& execution =
             std::get<fetor::Execute>(graph.blocks.at(graph.entry).terminator);
@@ -227,14 +240,76 @@ void checkIntegerPrintFormats() {
         require(std::holds_alternative<fetor::vm::ProgramImage>(result),
                 "Integer print generation failed");
         const auto& image = std::get<fetor::vm::ProgramImage>(result);
-        const auto& print =
-            std::get<fetor::vm::Output>(image.code.at(0).instructions.at(1));
+        const auto print =
+            std::get<fetor::vm::Output>(instructions(image).at(1));
         const bool isSigned =
             kind == fetor::TypeKind::Int || kind == fetor::TypeKind::Long;
         require(print.format == (isSigned ? fetor::vm::OutputFormat::Signed
                                           : fetor::vm::OutputFormat::Unsigned),
                 "Integer output must respect the operand's signedness");
     }
+}
+
+void checkFlow() {
+    for (const std::string body : {
+             "dim i as int i = 1; while i <= 10 print(i); i = i + 1; wend 0",
+             "dim i as int i = 3; while i > 0 print(i); i = i - 1; wend i",
+             "dim i as int i = 0; do i = i + 1; loop while i < 3\ni",
+             "dim i as int i = 0; do i = i + 1; loop until i >= 3\ni",
+             "while false print(99); wend 0",
+             "if 1 != 2 then 1 else 2 end if",
+             "while true if true then break end if wend 0",
+             "dim i as int i = 0; while i < 3 dim i as int i = 5; print(i); "
+             "break wend i",
+             "while true while true break wend break wend 0",
+             "while true if true then 42 end if break wend 0",
+             "print(!false and true and (false or true)); 0",
+             "dim x as int x = 0; print(false and ((x = 1) > 0)); print(true "
+             "or ((x = 2) > 0)); x",
+         }) {
+        auto result =
+            compile("function main() as int " + body + " end function");
+        require(std::holds_alternative<fetor::vm::ProgramImage>(result),
+                "Rejected flow: " + body);
+        const auto& image = std::get<fetor::vm::ProgramImage>(result);
+        std::set<std::string> labels;
+        for (const auto& fragment : image.code)
+            require(labels.insert(fragment.name).second,
+                    "Generated duplicate code labels");
+        for (const auto& instruction : instructions(image)) {
+            if (const auto* jump = std::get_if<fetor::vm::Jump>(&instruction))
+                require(labels.count(jump->target.name),
+                        "Jump target must be emitted");
+            if (const auto* branch =
+                    std::get_if<fetor::vm::JumpIfNonzero>(&instruction))
+                require(labels.count(branch->target.name),
+                        "Branch target must be emitted");
+        }
+    }
+    rejects("function main() as int print(\"a\" == \"a\"); 0 end function",
+            "String comparisons");
+}
+
+void checkBlockOrder() {
+    auto analysis = analyze(
+        "function main() as int dim x as int x = 20 + 22; x end function");
+    auto& graph = analysis.functions.at(0);
+    const auto reversed = [&](fetor::BlockId id) {
+        return graph.blocks.size() - 1 - id;
+    };
+    std::reverse(graph.blocks.begin(), graph.blocks.end());
+    graph.entry = reversed(graph.entry);
+    for (auto& block : graph.blocks)
+        if (auto* execution = std::get_if<fetor::Execute>(&block.terminator))
+            execution->target = reversed(execution->target);
+    const auto result = fetor::generate(analysis);
+    require(std::holds_alternative<fetor::vm::ProgramImage>(result),
+            "Local allocation must not depend on block order");
+    const auto& image = std::get<fetor::vm::ProgramImage>(result);
+    const auto& jump =
+        std::get<fetor::vm::Jump>(image.code.at(0).instructions.at(1));
+    require(jump.target.name == "main_b" + std::to_string(graph.entry),
+            "Prologue must jump to the actual CFG entry");
 }
 
 void checkCodeLimit() {
@@ -245,6 +320,15 @@ void checkCodeLimit() {
     require(image.constants.size() == 1 && image.data.at(0).bytes == 4368 * 8,
             "The last fitting expression must retain its complete frame");
     rejects("function main() as int " + chain + "+1 end function", "Code bank");
+    std::string boundary = "x";
+    for (int i = 0; i < 4364; ++i) boundary += "+1";
+    // Exactly 65536 bytes would put the final hlt at 0xffff, where the server
+    // cannot decode it. Reserving the last byte must reject this image.
+    rejects(
+        "function main() as int print(0); print(0); -0; -0; dim x as int x = "
+        "0; " +
+            boundary + " end function",
+        "Code bank");
 }
 
 }  // namespace
@@ -258,6 +342,8 @@ int main() {
         checkStageBoundary();
         checkPrint();
         checkIntegerPrintFormats();
+        checkFlow();
+        checkBlockOrder();
         checkCodeLimit();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
