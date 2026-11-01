@@ -1,13 +1,3 @@
 function main() as int
-    choosePath(1);
-    whileCount();
-    doWhileCount();
-    doUntilCount();
-    0
-end function
-
-function useData(data as int()) as int
-    data(0) = 1;
-    increment(data);
-    data(0)
+    repl()
 end function

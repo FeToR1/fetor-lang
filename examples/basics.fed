@@ -1,0 +1,57 @@
+function sum(
+    a as int,
+    b as int
+) as int
+    (
+        a +
+        b
+    )
+end function
+
+function scalarDemo() as int
+    dim a, b, c as int
+    a = 0x10;
+    b = 0b11;
+    c = a + (b = 5);
+    print(sum(a, b));
+    print(c);
+    print(+a);
+    print(-a);
+    print(a - b);
+    print(a * b);
+    print(-7 / 3);
+    print(-7 // 3);
+    print(-7 % 3);
+    print(a & b);
+    print(a | b);
+    print(a ^ b);
+    print(~a);
+    print(a << 1);
+    print(-a >> 1);
+    print((a == b) or (a != b));
+    print((a < b) and (a <= b));
+    print((a > b) and (a >= b));
+    print(!false);
+    print('Ж');
+    print('Ж' < 'Я');
+    print("Привет,\tFETOR!\n");
+    print("fib" == "fib");
+    print("fib" != "fox");
+    a = b = 1;
+    false and ((a = 9) == 9);
+    true or ((b = 9) == 9);
+    a + b
+end function
+
+function scopeDemo(flag as bool) as int
+    dim value as int
+    value = 1;
+    if flag then
+        dim value as string
+        value = "inner";
+        print(value);
+    else
+        print(value);
+    end if
+    value
+end function

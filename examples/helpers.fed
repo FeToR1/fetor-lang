@@ -1,4 +1,0 @@
-function increment(data as int()) as int
-    data(0) = data(0) + 1;
-    data(0)
-end function

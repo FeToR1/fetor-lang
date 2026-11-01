@@ -1,0 +1,60 @@
+# Enter: int, byte, uint, long, ulong, bool, char, string (one per line).
+function inputDemo() as int
+    dim number as int
+    dim small as byte
+    dim natural as uint
+    dim wide as long
+    dim unsignedWide as ulong
+    dim flag as bool
+    dim symbol as char
+    dim text as string
+    number = input() + 5;
+    small = input();
+    natural = input();
+    wide = input();
+    unsignedWide = input();
+    flag = input();
+    symbol = input();
+    text = input();
+    print(number);
+    print(small);
+    print(natural);
+    print(wide);
+    print(unsignedWide);
+    print(!flag);
+    print(symbol);
+    print(text);
+    print(text == "fib");
+    0
+end function
+
+# Calculator: operation and number, one per line; exit also reads a number.
+function repl() as int
+    dim state, num as int
+    dim op as string
+    dim flag as bool
+    flag = true;
+    state = 0;
+    while flag
+        print("< ", false);
+        op = input();
+        print("< ", false);
+        num = input();
+        if op == "-" then
+            state = state - num;
+        elif op == "+" then
+            state = state + num;
+        elif op == "*" then
+            state = state * num;
+        elif op == "/" then
+            state = state / num;
+        elif op == "exit" then
+            flag = false;
+        elif op == "fib" then
+            state = fib(num);
+        end if
+        print("> ", false);
+        print(state);
+    wend
+    0
+end function

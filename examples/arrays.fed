@@ -1,0 +1,35 @@
+# Frontend only: arrays and custom types cannot yet run on the VM.
+
+function external(value as Item(,)) as Item()
+
+function increment(data as int()) as int
+    data(0) = data(0) + 1;
+    data(0)
+end function
+
+function firstRow(rows as int()()) as int()
+    rows(0)
+end function
+
+function arrayShapes(matrix as int(,), rows as int()()) as int
+    dim row as int()
+    row = firstRow(rows);
+    matrix(0, 0) = increment(row);
+    matrix(0, 0) + firstRow(rows)(0)
+end function
+
+# The caller supplies an array with at least n + 1 elements.
+function fibOnArrays(data as int(), n as int) as int
+    if n <= 1 then
+        n
+    end if
+    dim i as int
+    data(0) = 0;
+    data(1) = 1;
+    i = 2;
+    while i <= n
+        data(i) = data(i - 1) + data(i - 2);
+        i = i + 1;
+    wend
+    data(n)
+end function
