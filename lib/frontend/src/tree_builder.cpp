@@ -134,6 +134,7 @@ ExprPtr buildExpression(Context* context) {
     if (auto* primary = dynamic_cast<Parser::PrimaryExprContext*>(context)) {
         if (primary->expr()) return buildExpression(primary->expr());
         auto* token = primary->getStart();
+        if (primary->INPUT()) return makeExpression(token, InputExpr{});
         if (primary->IDENTIFIER())
             return makeExpression(token, NameExpr{token->getText()});
         return makeExpression(token,

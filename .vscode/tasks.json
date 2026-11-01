@@ -56,11 +56,11 @@
                 "-NoProfile",
                 "-Command",
                 "$ErrorActionPreference = 'Stop';",
-                "[Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new($false);",
+                "[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new($false);",
                 "$auth = Get-Content -LiteralPath '.local/remotetasks.json' -Raw | ConvertFrom-Json;",
                 "$env:Portable_RemoteTasks_Manager_Login = [string]$auth.login;",
                 "$env:Portable_RemoteTasks_Manager_Password = [string]$auth.password;",
-                "& '.tools/RemoteTasks/Portable.RemoteTasks.Manager.exe' -sslcfg '.tools/RemoteTasks/ssl-cfg.yaml' -sslv Tls12 -il -q -w -s ExecuteBinaryWithInteractiveInput definitionFile 'vm/fetor.target.pdsl' archName Fetor binaryFileToRun 'build/vm/current.ptptb' codeRamBankName Code ipRegStorageName PC finishMnemonicName hlt stdinRegStName IO stdoutRegStName IO;",
+                "& '.tools/RemoteTasks/Portable.RemoteTasks.Manager.exe' -sslcfg '.tools/RemoteTasks/ssl-cfg.yaml' -sslv Tls12 -ib -q -w -s ExecuteBinaryWithInteractiveInput definitionFile 'vm/fetor.target.pdsl' archName Fetor binaryFileToRun 'build/vm/current.ptptb' codeRamBankName Code ipRegStorageName PC finishMnemonicName hlt stdinRegStName IO stdoutRegStName IO;",
                 "exit $LASTEXITCODE"
             ],
             "options": {

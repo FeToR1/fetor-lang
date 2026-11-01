@@ -99,6 +99,7 @@ struct LiteralExpr {
     TypeKind type;
     std::string spelling;
 };
+struct InputExpr {};
 using UnaryExpr = UnaryNode<Expression>;
 using ChainExpr = ChainNode<Expression>;
 struct AssignExpr {
@@ -110,8 +111,8 @@ struct ApplyExpr {
 };
 
 struct Expression : Visitable<Expression> {
-    using Data = std::variant<NameExpr, LiteralExpr, UnaryExpr, ChainExpr,
-                              AssignExpr, ApplyExpr>;
+    using Data = std::variant<NameExpr, LiteralExpr, InputExpr, UnaryExpr,
+                              ChainExpr, AssignExpr, ApplyExpr>;
     Expression(SourceLocation location, Data data)
         : Visitable(location), data(std::move(data)) {}
     Data data;
@@ -121,6 +122,8 @@ template <typename Action>
 void forEachOperand(const NameExpr&, Action) {}
 template <typename Action>
 void forEachOperand(const LiteralExpr&, Action) {}
+template <typename Action>
+void forEachOperand(const InputExpr&, Action) {}
 template <typename T, typename Action>
 void forEachOperand(const UnaryNode<T>& unary, Action action) {
     action(*unary.operand);

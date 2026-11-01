@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <stdexcept>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
@@ -23,15 +24,14 @@ class Generator {
             fail(function.location,
                  "Code generation currently requires main() as int");
         begin({"start"});
-        emit(vm::SetFP{0}, function.location);
-        emit(vm::Enter{0}, function.location);
+        emit(vm::Initialize{}, function.location);
         emit(vm::Call{{"main_entry"}}, function.location);
         emit(vm::Halt{}, function.location);
         for (std::size_t i = 0; i < functions_.size(); ++i) {
             graph_ = functions_[i];
             buildFunction();
         }
-        image_.data.push_back({"stack", vm::bankSize});
+        image_.data.push_back({"memory", vm::bankSize});
         return std::move(image_);
     }
 
@@ -246,8 +246,9 @@ class Generator {
     vm::Comparison comparison(BinaryOperator operation, const Type& type,
                               SourceLocation location) const {
         if (type.isScalar(TypeKind::String))
-            fail(location,
-                 "String comparisons are not yet supported by code generation");
+            return operation == BinaryOperator::Equal
+                       ? vm::Comparison::TextEqual
+                       : vm::Comparison::TextNotEqual;
         const bool signedValue =
             type.isScalar(TypeKind::Int) || type.isScalar(TypeKind::Long);
         using C = vm::Comparison;
@@ -269,6 +270,39 @@ class Generator {
                 fail(location,
                      "Unsupported binary operator in this code generation "
                      "stage");
+        }
+    }
+    vm::Arithmetic arithmetic(BinaryOperator operation,
+                              const Type& type) const {
+        const bool signedValue =
+            type.isScalar(TypeKind::Int) || type.isScalar(TypeKind::Long);
+        using A = vm::Arithmetic;
+        switch (operation) {
+            case BinaryOperator::Add:
+                return A::Add;
+            case BinaryOperator::Subtract:
+                return A::Subtract;
+            case BinaryOperator::Multiply:
+                return A::Multiply;
+            case BinaryOperator::Divide:
+                return signedValue ? A::SignedDivide : A::UnsignedDivide;
+            case BinaryOperator::FloorDivide:
+                return signedValue ? A::SignedFloorDivide : A::UnsignedDivide;
+            case BinaryOperator::Modulo:
+                return signedValue ? A::SignedRemainder : A::UnsignedRemainder;
+            case BinaryOperator::BitAnd:
+                return A::BitAnd;
+            case BinaryOperator::BitOr:
+                return A::BitOr;
+            case BinaryOperator::BitXor:
+                return A::BitXor;
+            case BinaryOperator::ShiftLeft:
+                return A::ShiftLeft;
+            case BinaryOperator::ShiftRight:
+                return signedValue ? A::SignedShiftRight
+                                   : A::UnsignedShiftRight;
+            default:
+                throw std::logic_error("Unexpected arithmetic operator");
         }
     }
     vm::Operand logical(const ChainOp& chain, SourceLocation location) {
@@ -297,6 +331,24 @@ class Generator {
             Overloaded{
                 [&](const LiteralOp& literal) {
                     return this->literal(literal, operation);
+                },
+                [&](const InputOp&) -> vm::Operand {
+                    using F = vm::InputFormat;
+                    const auto& type = operation.type;
+                    auto format = F::Unsigned;
+                    if (type.isScalar(TypeKind::Int) ||
+                        type.isScalar(TypeKind::Long))
+                        format = F::Signed;
+                    else if (type.isScalar(TypeKind::Byte))
+                        format = F::Byte;
+                    else if (type.isScalar(TypeKind::Bool))
+                        format = F::Boolean;
+                    else if (type.isScalar(TypeKind::Char))
+                        format = F::Character;
+                    else if (type.isScalar(TypeKind::String))
+                        format = F::Text;
+                    emit(vm::ReadLine{}, operation.location);
+                    return compute<vm::ParseInput>(operation.location, format);
                 },
                 [&](const LocalBinding& local) -> vm::Operand {
                     // Freeze the read before evaluating operands with side
@@ -350,6 +402,9 @@ class Generator {
                         return compute<vm::Compare64>(
                             operation.location, vm::Comparison::Equal,
                             std::move(value), constant(0u, operation.location));
+                    if (unary.operation == UnaryOperator::BitNot)
+                        return compute<vm::BitNot64>(operation.location,
+                                                     std::move(value));
                     if (unary.operation != UnaryOperator::Negative)
                         fail(operation.location,
                              "Unsupported unary operator in this code "
@@ -362,22 +417,22 @@ class Generator {
                         chain.operation == BinaryOperator::Or)
                         return logical(chain, operation.location);
                     auto value = lower(*chain.first);
+                    auto type = chain.first->type;
                     chain.forEachTail([&](const Op& operand) {
                         auto right = lower(operand);
-                        if (chain.operation == BinaryOperator::Subtract)
-                            right = compute<vm::Negate64>(operation.location,
-                                                          std::move(right));
-                        if (chain.operation == BinaryOperator::Add ||
-                            chain.operation == BinaryOperator::Subtract)
-                            value = compute<vm::Add64>(operation.location,
-                                                       std::move(value),
-                                                       std::move(right));
-                        else
+                        if (isComparison(chain.operation)) {
                             value = compute<vm::Compare64>(
                                 operation.location,
-                                comparison(chain.operation, chain.first->type,
+                                comparison(chain.operation, type,
                                            operation.location),
                                 std::move(value), std::move(right));
+                            type = Type{TypeKind::Bool};
+                        } else {
+                            value = compute<vm::Arithmetic64>(
+                                operation.location,
+                                arithmetic(chain.operation, type),
+                                std::move(value), std::move(right));
+                        }
                     });
                     return value;
                 },

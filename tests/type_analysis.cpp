@@ -47,6 +47,37 @@ void invalid(const std::string& source, const std::string& message) {
 }
 
 void checkPrimitives() {
+    for (const std::string name :
+         {"bool", "byte", "int", "uint", "long", "ulong", "char", "string"})
+        valid("function read() as " + name + " input() end function");
+    for (const std::string body : {
+             "dim x as int x = input(); x",
+             "dim x as int x = input() + 5; x",
+             "print(input() + 5); 0",
+             "print(5 + input()); 0",
+             "print((input() + input()) * 5); 0",
+             "print(input() == 5); 0",
+             "print(input() == \"fib\"); 0",
+             "print(input() == 5 == input()); 0",
+             "print(input() and true); 0",
+             "if input() then 1 else 0 end if",
+             "dim x as int x = input() << 1; x",
+         })
+        valid("function f() as int " + body + " end function");
+    valid(
+        "function f(x as int) as int x end function function g() as int "
+        "f(input()) end function");
+    for (const std::string body :
+         {"print(input()); 0", "input(); 0", "print(-input()); 0",
+          "print(input() == input()); 0",
+          "print(input() == input() == true); 0", "print(input() << 1); 0",
+          "print(1 << input()); 0"})
+        invalid("function f() as int " + body + " end function",
+                "Cannot infer type of input");
+    invalid("function f() as Record input() end function",
+            "only builtin scalar");
+    invalid("function f() as int dim x as bool x = input() + 5; 0 end function",
+            "Invalid operand types");
     const auto printCall = analyze(
         "function value() as int function main() as int print(value()); 0 end "
         "function");

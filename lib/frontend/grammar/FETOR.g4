@@ -56,7 +56,7 @@ unaryExpr: (PLUS | MINUS | NOT | BIT_NOT) unaryExpr | postfixExpr;
 // both array and function call : a(0)
 postfixExpr: postfixExpr LPAREN exprList? RPAREN | primaryExpr;
 exprList: expr (',' expr)*;
-primaryExpr: IDENTIFIER | literal | LPAREN expr RPAREN;
+primaryExpr: IDENTIFIER | literal | INPUT LPAREN RPAREN | LPAREN expr RPAREN;
 
 literal: BOOL_LIT | HEX_LIT | BITS_LIT | DEC_LIT | STRING_LIT | CHAR_LIT;
 
@@ -84,6 +84,7 @@ LOOP: 'loop';
 UNTIL: 'until';
 BREAK: 'break';
 PRINT: 'print';
+INPUT: 'input';
 
 BOOL: 'bool';
 BYTE: 'byte';

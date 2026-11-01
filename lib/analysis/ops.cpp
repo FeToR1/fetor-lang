@@ -14,6 +14,7 @@ struct LowerExpression {
     Op::Data operator()(const LiteralExpr& literal) const {
         return LiteralOp{literal.spelling};
     }
+    Op::Data operator()(const InputExpr&) const { return InputOp{}; }
     Op::Data operator()(const UnaryExpr& unary) const {
         return UnaryOp{unary.operation, ops.build(*unary.operand)};
     }

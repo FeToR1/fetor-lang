@@ -21,6 +21,7 @@ struct LocalBinding {
 struct LiteralOp {
     std::string spelling;
 };
+struct InputOp {};
 
 using UnaryOp = UnaryNode<Op>;
 using ChainOp = ChainNode<Op>;
@@ -42,8 +43,8 @@ struct CallOp {
 };
 
 struct Op {
-    using Data = std::variant<LocalBinding, LiteralOp, UnaryOp, ChainOp,
-                              IndexOp, AssignOp, CallOp>;
+    using Data = std::variant<LocalBinding, LiteralOp, InputOp, UnaryOp,
+                              ChainOp, IndexOp, AssignOp, CallOp>;
 
     Op(SourceLocation location, Type type, Data data)
         : location(location), type(std::move(type)), data(std::move(data)) {}
@@ -63,6 +64,8 @@ template <typename Action>
 void forEachOperand(const LocalBinding&, Action) {}
 template <typename Action>
 void forEachOperand(const LiteralOp&, Action) {}
+template <typename Action>
+void forEachOperand(const InputOp&, Action) {}
 template <typename Action>
 void forEachOperand(const AssignOp& assignment, Action action) {
     if (const auto* index = std::get_if<IndexOp>(&assignment.target))

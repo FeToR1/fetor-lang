@@ -23,8 +23,26 @@ using Operand = std::variant<FrameSlot, ConstantRef>;
 struct SetFP {
     std::uint32_t address;
 };
-struct Add64 {
+struct Initialize {};
+enum class Arithmetic {
+    Add,
+    Subtract,
+    Multiply,
+    SignedDivide,
+    UnsignedDivide,
+    SignedFloorDivide,
+    SignedRemainder,
+    UnsignedRemainder,
+    BitAnd,
+    BitOr,
+    BitXor,
+    ShiftLeft,
+    SignedShiftRight,
+    UnsignedShiftRight
+};
+struct Arithmetic64 {
     FrameSlot target;
+    Arithmetic operation;
     Operand left, right;
 };
 enum class Comparison {
@@ -37,7 +55,9 @@ enum class Comparison {
     UnsignedLess,
     UnsignedLessEqual,
     UnsignedGreater,
-    UnsignedGreaterEqual
+    UnsignedGreaterEqual,
+    TextEqual,
+    TextNotEqual
 };
 struct Compare64 {
     FrameSlot target;
@@ -81,15 +101,27 @@ struct Negate64 {
     FrameSlot target;
     Operand value;
 };
+struct BitNot64 {
+    FrameSlot target;
+    Operand value;
+};
+enum class InputFormat { Signed, Unsigned, Byte, Boolean, Character, Text };
+struct ReadLine {};
+struct ParseInput {
+    FrameSlot target;
+    InputFormat format;
+};
 enum class OutputFormat { Byte, Signed, Unsigned, Boolean, Character, Text };
 struct Output {
     OutputFormat format;
     Operand value;
 };
 struct Halt {};
-using Instruction = std::variant<SetFP, Add64, Compare64, Jump, JumpIfNonzero,
-                                 Call, Enter, Return, GetRV64, Push64, Drop,
-                                 SetRV64, Move64, Negate64, Output, Halt>;
+using Instruction =
+    std::variant<Initialize, SetFP, Arithmetic64, Compare64, Jump,
+                 JumpIfNonzero, Call, Enter, Return, GetRV64, Push64, Drop,
+                 SetRV64, Move64, Negate64, BitNot64, ReadLine, ParseInput,
+                 Output, Halt>;
 
 struct CodeFragment {
     std::string name;

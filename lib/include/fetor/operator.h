@@ -27,6 +27,20 @@ enum class BinaryOperator {
     Modulo
 };
 
+inline bool isComparison(BinaryOperator operation) {
+    switch (operation) {
+        case BinaryOperator::Equal:
+        case BinaryOperator::NotEqual:
+        case BinaryOperator::Less:
+        case BinaryOperator::LessEqual:
+        case BinaryOperator::Greater:
+        case BinaryOperator::GreaterEqual:
+            return true;
+        default:
+            return false;
+    }
+}
+
 inline const char* spelling(UnaryOperator operation) {
     switch (operation) {
         case UnaryOperator::Positive:

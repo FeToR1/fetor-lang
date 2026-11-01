@@ -9,11 +9,15 @@ architecture Fetor {
         storage PC[32];
         storage SP[32];
         storage FP[32];
+        storage HP[32];
+        storage ILEN[32];
         storage RV[64];
         storage IO[8];
         view pc = PC;
         view sp = SP;
         view fp = FP;
+        view hp = HP;
+        view ilen = ILEN;
         view rv = RV;
 
     memory:
@@ -63,12 +67,35 @@ architecture Fetor {
             unsignedLess = { 00010110 },
             unsignedLessEqual = { 00010111 },
             unsignedGreater = { 00011000 },
-            unsignedGreaterEqual = { 00011001 }
+            unsignedGreaterEqual = { 00011001 },
+            multiplication = { 00101000 },
+            signedQuotient = { 00101001 },
+            signedRemainder = { 00101010 },
+            floorQuotient = { 00101011 },
+            bitAnd = { 00101100 },
+            bitOr = { 00101101 },
+            bitXor = { 00101110 },
+            shiftLeft = { 00101111 },
+            shiftRight = { 00110000 },
+            signedShiftRight = { 00110001 },
+            subtraction = { 00110011 },
+            textEqual = { 00110100 },
+            textNotEqual = { 00110101 }
         };
         encode copyOperation sequence = alternatives {
             wordCopy = { 00000001 },
             pointerCopy = { 00000110 },
-            negation = { 00001110 }
+            negation = { 00001110 },
+            complement = { 00110010 }
+        };
+        encode destinationOperation sequence = alternatives {
+            resultStore = { 00100101 },
+            signedInput = { 01000000 },
+            unsignedInput = { 01000001 },
+            byteInput = { 01000010 },
+            booleanInput = { 01000011 },
+            characterInput = { 01000100 },
+            textInput = { 01000101 }
         };
         encode sourceOperation sequence = alternatives {
             byteOutput = { 00000101 },
@@ -141,14 +168,77 @@ architecture Fetor {
                 rhsValue = rhsValue ^ 0x8000000000000000;
             }
             let result = lhsValue + rhsValue;
+            when subtraction then result = lhsValue - rhsValue;
+            when multiplication then result = lhsValue * rhsValue;
             when quotient then result = lhsValue / rhsValue;
             when remainder then result = lhsValue % rhsValue;
+            when signedQuotient or signedRemainder or floorQuotient then {
+                let leftNegative = lhsValue >= 0x8000000000000000;
+                let rightNegative = rhsValue >= 0x8000000000000000;
+                let leftMagnitude = lhsValue;
+                let rightMagnitude = rhsValue;
+                if leftNegative then leftMagnitude = (0xffffffffffffffff - lhsValue) + 1;
+                if rightNegative then rightMagnitude = (0xffffffffffffffff - rhsValue) + 1;
+                let quotientValue = leftMagnitude / rightMagnitude;
+                let remainderValue = leftMagnitude % rightMagnitude;
+                result = quotientValue;
+                if leftNegative != rightNegative then result = 0 - quotientValue;
+                when floorQuotient then {
+                    if leftNegative != rightNegative && remainderValue != 0 then result = result - 1;
+                }
+                when signedRemainder then {
+                    result = remainderValue;
+                    if leftNegative then result = 0 - remainderValue;
+                }
+            }
+            when bitAnd then result = lhsValue & rhsValue;
+            when bitOr then result = lhsValue | rhsValue;
+            when bitXor then result = lhsValue ^ rhsValue;
+            when shiftLeft or shiftRight or signedShiftRight then {
+                if rhsValue > 63 then { let invalid = Data[0x10000]; }
+                result = lhsValue >> rhsValue;
+                when shiftLeft then result = lhsValue << rhsValue;
+                when signedShiftRight then {
+                    if lhsValue >= 0x8000000000000000 && rhsValue != 0 then
+                        result = result | (0xffffffffffffffff << (64 - rhsValue));
+                }
+            }
             when equal then result = lhsValue == rhsValue;
             when notEqual then result = lhsValue != rhsValue;
             when signedLess or unsignedLess then result = lhsValue < rhsValue;
             when signedLessEqual or unsignedLessEqual then result = lhsValue <= rhsValue;
             when signedGreater or unsignedGreater then result = lhsValue > rhsValue;
             when signedGreaterEqual or unsignedGreaterEqual then result = lhsValue >= rhsValue;
+            when textEqual or textNotEqual then {
+                let leftAddress = lhsValue >> 32;
+                let rightAddress = rhsValue >> 32;
+                let leftLength = lhsValue & 0xffffffff;
+                let rightLength = rhsValue & 0xffffffff;
+                let leftData = leftAddress >= 0x80000000;
+                let rightData = rightAddress >= 0x80000000;
+                leftAddress = leftAddress & 0x7fffffff;
+                rightAddress = rightAddress & 0x7fffffff;
+                if leftAddress > 0x10000 || leftLength > 0x10000 - leftAddress ||
+                   rightAddress > 0x10000 || rightLength > 0x10000 - rightAddress then {
+                    let invalid = Data[0x10000];
+                }
+                result = 0;
+                if leftLength == rightLength then {
+                    result = 1;
+                    let index = 0;
+                    while index < leftLength && result != 0 do {
+                        let leftByte = 0;
+                        let rightByte = 0;
+                        if leftData then leftByte = Data[leftAddress + index];
+                        else leftByte = Constants[leftAddress + index];
+                        if rightData then rightByte = Data[rightAddress + index];
+                        else rightByte = Constants[rightAddress + index];
+                        if leftByte != rightByte then result = 0;
+                        index = index + 1;
+                    }
+                }
+                when textNotEqual then result = !result;
+            }
             Data:8[dstAddress] = result;
             pc = pc + 15;
         };
@@ -193,12 +283,13 @@ architecture Fetor {
                 when rhsConstant then rhsValue = Constants:8[rhsAddress];
                 else rhsValue = Data:8[rhsAddress];
                 when negation then rhsValue = 0 - rhsValue;
+                when complement then rhsValue = rhsValue ^ 0xffffffffffffffff;
                 Data:8[dstAddress] = rhsValue;
             }
             pc = pc + 10;
         };
-        /* Output instructions write bytes through IO, without a newline.
-           Text is an immutable Constants slice: address[32], byte length[32]. */
+        /* Text descriptor: tagged address[32], byte length[32]. The address's
+           high bit selects Data (heap); clear means Constants. */
         instruction source64 = { sequence sourceOperation, sequence rhsOperand, 00000 } {
             let rhsAddress = rhs;
             when rhsFrame or rhsFrameIndirect then {
@@ -261,17 +352,20 @@ architecture Fetor {
             when textOutput then {
                 let address = rhsValue >> 32;
                 let length = rhsValue & 0xffffffff;
+                let heapText = address >= 0x80000000;
+                address = address & 0x7fffffff;
                 if address > 0x10000 || length > 0x10000 - address then {
                     let invalid = Data[0x10000];
                 }
                 while length != 0 do {
-                    IO = Constants[address];
+                    if heapText then IO = Data[address];
+                    else IO = Constants[address];
                     address = address + 1;
                     length = length - 1;
                 }
             }
             when pushValue then {
-                if sp < fp || sp > 0xfff8 then { let invalid = Data[0x10000]; }
+                if sp < fp || sp > 0xfff8 || sp + 8 > hp then { let invalid = Data[0x10000]; }
                 Data:8[sp] = rhsValue;
                 sp = sp + 8;
             }
@@ -289,7 +383,7 @@ architecture Fetor {
         /* Stack grows upwards in Data. Validate before modifying the frame. */
         instruction call = { 00100010, off32 as target } {
             if target > 0xffff || pc + 5 > 0xffff then { let invalid = Code[0x10000]; }
-            if sp < fp || sp > 0xfff8 then { let invalid = Data[0x10000]; }
+            if sp < fp || sp > 0xfff8 || sp + 8 > hp then { let invalid = Data[0x10000]; }
             Data:4[sp] = fp;
             Data:4[sp + 4] = pc + 5;
             fp = sp + 8;
@@ -297,14 +391,14 @@ architecture Fetor {
             pc = target;
         };
         instruction enter = { 00100011, off32 as size } {
-            if fp > 0x10000 || size > 0x10000 - fp || sp != fp then {
+            if fp > 0x10000 || size > 0x10000 - fp || fp + size > hp || sp != fp then {
                 let invalid = Data[0x10000];
             }
             sp = fp + size;
             pc = pc + 5;
         };
         instruction ret = { 00100100 } {
-            if fp < 8 || fp > 0x10000 || sp < fp || sp > 0x10000 then {
+            if fp < 8 || fp > 0x10000 || sp < fp || sp > 0x10000 || sp > hp then {
                 let invalid = Data[0x10000];
             }
             let caller = Data:4[fp - 8];
@@ -315,7 +409,7 @@ architecture Fetor {
             fp = caller;
             pc = target;
         };
-        instruction getrv64 = { 00100101, sequence dstOperand, 00000 } {
+        instruction destination64 = { sequence destinationOperation, sequence dstOperand, 00000 } {
             let address = dst;
             when dstFrame or dstFrameIndirect then {
                 address = fp + dst;
@@ -326,11 +420,132 @@ architecture Fetor {
                 address = Data:4[address];
             }
             if address < 0 || address > 0xfff8 then { let invalid = Data[0x10000]; }
-            Data:8[address] = rv;
+            let result = rv;
+            when signedInput or unsignedInput or byteInput or booleanInput or characterInput or textInput then {
+                let tagged = rv >> 32;
+                let buffer = tagged & 0x7fffffff;
+                let length = rv & 0xffffffff;
+                if tagged < 0x80000000 || buffer > 0x10000 || length > 0x10000 - buffer then {
+                    let invalid = Data[0x10000];
+                }
+                if length != 0 then {
+                    if Data[buffer + length - 1] == 13 then length = length - 1;
+                }
+                when signedInput or unsignedInput or byteInput or booleanInput then {
+                    while length != 0 && (Data[buffer] == 32 || Data[buffer] == 9) do {
+                        buffer = buffer + 1;
+                        length = length - 1;
+                    }
+                    while length != 0 && (Data[buffer + length - 1] == 32 || Data[buffer + length - 1] == 9) do length = length - 1;
+                }
+                when signedInput or unsignedInput or byteInput then {
+                    let index = 0;
+                    let negative = 0;
+                    if length != 0 then {
+                        if Data[buffer] == 43 || Data[buffer] == 45 then {
+                            negative = Data[buffer] == 45;
+                            index = 1;
+                        }
+                    }
+                    if index == length then { let invalid = Data[0x10000]; }
+                    let limit = 0xffffffffffffffff;
+                    when signedInput then {
+                        limit = 0x7fffffffffffffff;
+                        if negative then limit = 0x8000000000000000;
+                    } else {
+                        if negative then { let invalid = Data[0x10000]; }
+                    }
+                    when byteInput then limit = 255;
+                    result = 0;
+                    while index < length do {
+                        let digit = Data[buffer + index];
+                        if digit < 48 || digit > 57 then { let invalid = Data[0x10000]; }
+                        digit = digit - 48;
+                        if result > (limit - digit) / 10 then { let invalid = Data[0x10000]; }
+                        result = result * 10 + digit;
+                        index = index + 1;
+                    }
+                    if negative then result = 0 - result;
+                }
+                when booleanInput then {
+                    if length == 4 && Data[buffer] == 116 && Data[buffer + 1] == 114 &&
+                       Data[buffer + 2] == 117 && Data[buffer + 3] == 101 then result = 1;
+                    else if length == 5 && Data[buffer] == 102 && Data[buffer + 1] == 97 &&
+                            Data[buffer + 2] == 108 && Data[buffer + 3] == 115 && Data[buffer + 4] == 101 then result = 0;
+                    else { let invalid = Data[0x10000]; }
+                }
+                when characterInput or textInput then {
+                    let index = 0;
+                    let characters = 0;
+                    while index < length do {
+                        let first = Data[buffer + index];
+                        let remaining = 0;
+                        let minimum = 0;
+                        result = first;
+                        if first >= 0x80 then {
+                            if first >= 0xc2 && first <= 0xdf then { remaining = 1; minimum = 0x80; result = first & 0x1f; }
+                            else if first >= 0xe0 && first <= 0xef then { remaining = 2; minimum = 0x800; result = first & 0xf; }
+                            else if first >= 0xf0 && first <= 0xf4 then { remaining = 3; minimum = 0x10000; result = first & 7; }
+                            else { let invalid = Data[0x10000]; }
+                        }
+                        index = index + 1;
+                        while remaining != 0 do {
+                            if index >= length then { let invalid = Data[0x10000]; }
+                            let continuation = Data[buffer + index];
+                            if continuation < 0x80 || continuation > 0xbf then { let invalid = Data[0x10000]; }
+                            result = (result << 6) | (continuation & 0x3f);
+                            index = index + 1;
+                            remaining = remaining - 1;
+                        }
+                        if result < minimum || result > 0x10ffff || (result >= 0xd800 && result <= 0xdfff) then {
+                            let invalid = Data[0x10000];
+                        }
+                        characters = characters + 1;
+                    }
+                    when characterInput then {
+                        if characters != 1 then { let invalid = Data[0x10000]; }
+                    }
+                    when textInput then {
+                        if buffer > hp || length > hp - buffer || hp - length < address + 8 then { let invalid = Data[0x10000]; }
+                        let start = hp - length;
+                        let count = length;
+                        while count != 0 do {
+                            count = count - 1;
+                            Data[start + count] = Data[buffer + count];
+                        }
+                        hp = start;
+                        result = ((start | 0x80000000) << 32) | length;
+                    }
+                }
+            }
+            Data:8[address] = result;
             pc = pc + 6;
         };
+        /* A read can suspend/restart the instruction. Keep length+1 in ILEN,
+           and finish each successful byte as its own VM step. Parsing happens
+           at a different PC, so format errors cannot be mistaken for I/O waits.
+           RV returns a transient Data slice or an invalid descriptor on EOF. */
+        instruction readline = { 01000111 } {
+            if sp < fp || sp > hp || hp > 0x10000 then { let invalid = Data[0x10000]; }
+            if ilen == 0 then ilen = 1;
+            let length = ilen - 1;
+            let byte = IO;
+            if byte == 0 || byte == 10 then {
+                rv = ((sp | 0x80000000) << 32) | length;
+                if byte == 0 && length == 0 then rv = 0xffffffffffffffff;
+                ilen = 0;
+                pc = pc + 1;
+            } else if sp + length >= hp then {
+                rv = 0xffffffffffffffff;
+                ilen = 0;
+                pc = pc + 1;
+            } else {
+                Data[sp + length] = byte;
+                ilen = ilen + 1;
+            }
+        };
         instruction drop = { 00100111, off32 as size } {
-            if sp < fp || sp > 0x10000 || size > sp - fp then {
+            if sp < fp || sp > 0x10000 || sp > hp || size > sp - fp then {
                 let invalid = Data[0x10000];
             }
             sp = sp - size;
@@ -339,6 +554,13 @@ architecture Fetor {
         instruction setfp = { 00000111, off32 as value } {
             fp = value;
             pc = pc + 5;
+        };
+        instruction init = { 01000110 } {
+            fp = 0;
+            sp = 0;
+            hp = 0x10000;
+            ilen = 0;
+            pc = pc + 1;
         };
         instruction hlt = { 11111111 } { pc = pc + 1; };
 
@@ -485,6 +707,19 @@ architecture Fetor {
             (dst) "[[{1}]]" when dstIndirect,
             (dst) "[[FP{1}]]" when dstFrameIndirect;
         mnemonic add64 for binary64 (...) triple when addition;
+        mnemonic sub64 for binary64 (...) triple when subtraction;
+        mnemonic mul64 for binary64 (...) triple when multiplication;
+        mnemonic sdiv64 for binary64 (...) triple when signedQuotient;
+        mnemonic srem64 for binary64 (...) triple when signedRemainder;
+        mnemonic fdiv64 for binary64 (...) triple when floorQuotient;
+        mnemonic and64 for binary64 (...) triple when bitAnd;
+        mnemonic or64 for binary64 (...) triple when bitOr;
+        mnemonic xor64 for binary64 (...) triple when bitXor;
+        mnemonic shl64 for binary64 (...) triple when shiftLeft;
+        mnemonic shr64 for binary64 (...) triple when shiftRight;
+        mnemonic sar64 for binary64 (...) triple when signedShiftRight;
+        mnemonic eqtext for binary64 (...) triple when textEqual;
+        mnemonic netext for binary64 (...) triple when textNotEqual;
         mnemonic udiv64 for binary64 (...) triple when quotient;
         mnemonic urem64 for binary64 (...) triple when remainder;
         mnemonic eq64 for binary64 (...) triple when equal;
@@ -500,6 +735,7 @@ architecture Fetor {
         mnemonic mov64 for copy (...) pair when wordCopy;
         mnemonic mov32 for copy (...) pair when pointerCopy;
         mnemonic neg64 for copy (...) pair when negation;
+        mnemonic not64 for copy (...) pair when complement;
         mnemonic out8 for source64 (...) source when byteOutput;
         mnemonic setrv64 for source64 (...) source when resultValue;
         mnemonic outi64 for source64 (...) source when signedOutput;
@@ -512,9 +748,17 @@ architecture Fetor {
         mnemonic call (target) "{1}";
         mnemonic enter (size) "{1}";
         mnemonic ret();
-        mnemonic getrv64 (...) destination;
+        mnemonic getrv64 for destination64 (...) destination when resultStore;
+        mnemonic parsei64 for destination64 (...) destination when signedInput;
+        mnemonic parseu64 for destination64 (...) destination when unsignedInput;
+        mnemonic parsebyte for destination64 (...) destination when byteInput;
+        mnemonic parsebool for destination64 (...) destination when booleanInput;
+        mnemonic parsechar for destination64 (...) destination when characterInput;
+        mnemonic parsetext for destination64 (...) destination when textInput;
         mnemonic push64 for source64 (...) source when pushValue;
         mnemonic drop (size) "{1}";
         mnemonic setfp (value) "{1}";
+        mnemonic init();
+        mnemonic readline();
         mnemonic hlt();
 }

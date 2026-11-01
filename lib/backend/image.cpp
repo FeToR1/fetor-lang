@@ -10,6 +10,58 @@
 namespace fetor::vm {
 namespace {
 
+const char* mnemonic(Arithmetic operation) {
+    switch (operation) {
+        case Arithmetic::Add:
+            return "add64";
+        case Arithmetic::Subtract:
+            return "sub64";
+        case Arithmetic::Multiply:
+            return "mul64";
+        case Arithmetic::SignedDivide:
+            return "sdiv64";
+        case Arithmetic::UnsignedDivide:
+            return "udiv64";
+        case Arithmetic::SignedFloorDivide:
+            return "fdiv64";
+        case Arithmetic::SignedRemainder:
+            return "srem64";
+        case Arithmetic::UnsignedRemainder:
+            return "urem64";
+        case Arithmetic::BitAnd:
+            return "and64";
+        case Arithmetic::BitOr:
+            return "or64";
+        case Arithmetic::BitXor:
+            return "xor64";
+        case Arithmetic::ShiftLeft:
+            return "shl64";
+        case Arithmetic::SignedShiftRight:
+            return "sar64";
+        case Arithmetic::UnsignedShiftRight:
+            return "shr64";
+    }
+    throw std::logic_error("Unexpected arithmetic operation");
+}
+
+const char* mnemonic(InputFormat format) {
+    switch (format) {
+        case InputFormat::Signed:
+            return "parsei64";
+        case InputFormat::Unsigned:
+            return "parseu64";
+        case InputFormat::Byte:
+            return "parsebyte";
+        case InputFormat::Boolean:
+            return "parsebool";
+        case InputFormat::Character:
+            return "parsechar";
+        case InputFormat::Text:
+            return "parsetext";
+    }
+    throw std::logic_error("Unexpected input format");
+}
+
 const char* mnemonic(Comparison comparison) {
     switch (comparison) {
         case Comparison::Equal:
@@ -32,6 +84,10 @@ const char* mnemonic(Comparison comparison) {
             return "ugt64";
         case Comparison::UnsignedGreaterEqual:
             return "uge64";
+        case Comparison::TextEqual:
+            return "eqtext";
+        case Comparison::TextNotEqual:
+            return "netext";
     }
     throw std::logic_error("Unexpected comparison");
 }
@@ -71,6 +127,7 @@ struct AssemblyWriter {
     void operator()(const SetFP& instruction) const {
         output << "setfp " << instruction.address;
     }
+    void operator()(const Initialize&) const { output << "init"; }
     void binary(const char* mnemonic, const FrameSlot& target,
                 const Operand& left, const Operand& right) const {
         output << mnemonic << ' ';
@@ -80,9 +137,9 @@ struct AssemblyWriter {
         output << ", ";
         operand(right);
     }
-    void operator()(const Add64& instruction) const {
-        binary("add64", instruction.target, instruction.left,
-               instruction.right);
+    void operator()(const Arithmetic64& instruction) const {
+        binary(mnemonic(instruction.operation), instruction.target,
+               instruction.left, instruction.right);
     }
     void operator()(const Compare64& instruction) const {
         binary(mnemonic(instruction.comparison), instruction.target,
@@ -131,6 +188,14 @@ struct AssemblyWriter {
     void operator()(const Negate64& instruction) const {
         copy("neg64", instruction.target, instruction.value);
     }
+    void operator()(const BitNot64& instruction) const {
+        copy("not64", instruction.target, instruction.value);
+    }
+    void operator()(const ParseInput& instruction) const {
+        output << mnemonic(instruction.format) << ' ';
+        operand(instruction.target);
+    }
+    void operator()(const ReadLine&) const { output << "readline"; }
     void operator()(const Output& instruction) const {
         output << mnemonic(instruction.format) << ' ';
         operand(instruction.value);
@@ -143,7 +208,8 @@ struct AssemblyWriter {
 std::uint32_t instructionSize(const Instruction& instruction) {
     return std::visit(Overloaded{
                           [](const SetFP&) { return 5u; },
-                          [](const Add64&) { return 15u; },
+                          [](const Initialize&) { return 1u; },
+                          [](const Arithmetic64&) { return 15u; },
                           [](const Compare64&) { return 15u; },
                           [](const Jump&) { return 5u; },
                           [](const JumpIfNonzero&) { return 10u; },
@@ -156,6 +222,9 @@ std::uint32_t instructionSize(const Instruction& instruction) {
                           [](const SetRV64&) { return 6u; },
                           [](const Move64&) { return 10u; },
                           [](const Negate64&) { return 10u; },
+                          [](const BitNot64&) { return 10u; },
+                          [](const ParseInput&) { return 6u; },
+                          [](const ReadLine&) { return 1u; },
                           [](const Output&) { return 6u; },
                           [](const Halt&) { return 1u; },
                       },

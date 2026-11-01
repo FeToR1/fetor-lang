@@ -1,8 +1,7 @@
 ; The callee receives two words below its frame header and returns their sum.
 [section name=program, bank=Code, start=0]
 start:
-    setfp 0
-    enter 0
+    init
     push64 (twenty)
     push64 (twentyTwo)
     call sum_entry

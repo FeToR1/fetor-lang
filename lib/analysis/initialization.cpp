@@ -179,6 +179,7 @@ class InitializationChecker {
         return {state, state};
     }
     Flow evaluate(const LiteralOp&, State state) { return {state, state}; }
+    Flow evaluate(const InputOp&, State state) { return {state, state}; }
     Flow evaluate(const AssignOp& assignment, State state) {
         auto rhs = evaluate(*assignment.value, std::move(state));
         return {store(assignment.target, std::move(rhs.whenTrue)),
