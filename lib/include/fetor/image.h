@@ -10,11 +10,20 @@
 namespace fetor::vm {
 
 inline constexpr std::uint32_t bankSize = 0x10000;
-inline constexpr std::uint32_t frameHeaderSize = 8;
+inline constexpr std::uint32_t wordSize = 8;
+inline constexpr std::uint32_t addressSize = 4;
+inline constexpr std::uint32_t frameHeaderSize = 2 * addressSize;
+inline constexpr std::uint32_t stringDescriptorSize = 2 * addressSize;
+// The server cannot decode an instruction in the bank's very last byte.
+inline constexpr std::uint32_t codeCapacity = bankSize - 1;
 
 struct FrameSlot {
     std::int32_t offset;
 };
+inline FrameSlot parameterSlot(std::size_t index, std::size_t count) {
+    return {-static_cast<std::int32_t>(frameHeaderSize +
+                                       wordSize * (count - index))};
+}
 struct ConstantRef {
     std::string name;
 };
@@ -128,6 +137,7 @@ struct CodeFragment {
     std::vector<Instruction> instructions;
 };
 using ConstantValue = std::variant<std::uint64_t, std::string>;
+std::size_t constantSize(const ConstantValue& value);
 struct ConstantData {
     std::string name;
     ConstantValue value;  // A VM word or UTF-8 text with a slice descriptor.

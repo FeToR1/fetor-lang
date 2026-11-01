@@ -205,6 +205,16 @@ struct AssemblyWriter {
 
 }  // namespace
 
+std::size_t constantSize(const ConstantValue& value) {
+    return std::visit(Overloaded{
+                          [](std::uint64_t) { return std::size_t{wordSize}; },
+                          [](const std::string& text) {
+                              return stringDescriptorSize + text.size();
+                          },
+                      },
+                      value);
+}
+
 std::uint32_t instructionSize(const Instruction& instruction) {
     return std::visit(Overloaded{
                           [](const SetFP&) { return 5u; },

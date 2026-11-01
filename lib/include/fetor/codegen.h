@@ -11,7 +11,7 @@ namespace fetor {
 using GenerationResult =
     std::variant<vm::ProgramImage, std::vector<AnalysisError>>;
 
-// First backend stage: main() as int with a single literal/addition result.
+// Generates reachable scalar functions, starting at main() as int.
 // Fails without returning a partial image when analysis/code generation fails.
 GenerationResult generate(const AnalysisResult& analysis);
 
