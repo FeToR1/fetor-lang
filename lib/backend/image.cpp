@@ -96,6 +96,24 @@ struct AssemblyWriter {
         operand(instruction.condition);
         output << ", " << instruction.target.name;
     }
+    void operator()(const Call& instruction) const {
+        output << "call " << instruction.target.name;
+    }
+    void operator()(const Enter& instruction) const {
+        output << "enter " << instruction.bytes;
+    }
+    void operator()(const Return&) const { output << "ret"; }
+    void operator()(const GetRV64& instruction) const {
+        output << "getrv64 ";
+        operand(instruction.target);
+    }
+    void operator()(const Push64& instruction) const {
+        output << "push64 ";
+        operand(instruction.value);
+    }
+    void operator()(const Drop& instruction) const {
+        output << "drop " << instruction.bytes;
+    }
     void operator()(const SetRV64& instruction) const {
         output << "setrv64 ";
         operand(instruction.value);
@@ -129,6 +147,12 @@ std::uint32_t instructionSize(const Instruction& instruction) {
                           [](const Compare64&) { return 15u; },
                           [](const Jump&) { return 5u; },
                           [](const JumpIfNonzero&) { return 10u; },
+                          [](const Call&) { return 5u; },
+                          [](const Enter&) { return 5u; },
+                          [](const Return&) { return 1u; },
+                          [](const GetRV64&) { return 6u; },
+                          [](const Push64&) { return 6u; },
+                          [](const Drop&) { return 5u; },
                           [](const SetRV64&) { return 6u; },
                           [](const Move64&) { return 10u; },
                           [](const Negate64&) { return 10u; },

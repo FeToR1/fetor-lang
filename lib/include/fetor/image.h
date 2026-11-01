@@ -10,6 +10,7 @@
 namespace fetor::vm {
 
 inline constexpr std::uint32_t bankSize = 0x10000;
+inline constexpr std::uint32_t frameHeaderSize = 8;
 
 struct FrameSlot {
     std::int32_t offset;
@@ -53,6 +54,22 @@ struct JumpIfNonzero {
     Operand condition;
     CodeLabel target;
 };
+struct Call {
+    CodeLabel target;
+};
+struct Enter {
+    std::uint32_t bytes;
+};
+struct Return {};
+struct GetRV64 {
+    FrameSlot target;
+};
+struct Push64 {
+    Operand value;
+};
+struct Drop {
+    std::uint32_t bytes;
+};
 struct SetRV64 {
     Operand value;
 };
@@ -71,6 +88,7 @@ struct Output {
 };
 struct Halt {};
 using Instruction = std::variant<SetFP, Add64, Compare64, Jump, JumpIfNonzero,
+                                 Call, Enter, Return, GetRV64, Push64, Drop,
                                  SetRV64, Move64, Negate64, Output, Halt>;
 
 struct CodeFragment {
