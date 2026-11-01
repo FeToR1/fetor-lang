@@ -73,6 +73,35 @@ void checkListing() {
         "Assembly formatting must be independent of the caller's stream flags");
 }
 
+void checkControlInstructions() {
+    using namespace fetor::vm;
+    const Operand left = FrameSlot{0}, right = ConstantRef{"limit"};
+    ProgramImage image;
+    image.code.push_back(
+        {"check",
+         {
+             Compare64{Comparison::SignedLessEqual, {8}, left, right},
+             JumpIfNonzero{FrameSlot{8}, {"body"}},
+             Jump{{"done"}},
+         }});
+    image.code.push_back({"body", {Jump{{"check"}}}});
+    image.code.push_back({"done", {Halt{}}});
+    image.constants.push_back({"limit", std::uint64_t{10}});
+    image.data.push_back({"frame", 16});
+    std::ostringstream output;
+    writeAssembly(image, output);
+    require(
+        output.str().find("check:\n    sle64 [FP+8], [FP+0], (limit)\n"
+                          "    jnz [FP+8], body\n    jmp done\nbody:\n"
+                          "    jmp check\ndone:\n    hlt\n") !=
+            std::string::npos,
+        "Control flow must preserve labels, conditions and backward targets");
+    require(instructionSize(image.code[0].instructions[0]) == 15 &&
+                instructionSize(image.code[0].instructions[1]) == 10 &&
+                instructionSize(image.code[0].instructions[2]) == 5,
+            "Comparison and branch sizes must match the VM encoding");
+}
+
 void checkGrouping() {
     const auto flat = expression("1 + 2 + 3");
     const auto nested = expression("1 + (2 + 3)");
@@ -223,6 +252,7 @@ void checkCodeLimit() {
 int main() {
     try {
         checkListing();
+        checkControlInstructions();
         checkGrouping();
         checkConstants();
         checkStageBoundary();

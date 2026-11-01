@@ -52,7 +52,17 @@ architecture Fetor {
         encode binaryOperation sequence = alternatives {
             addition = { 00000010 },
             quotient = { 00000011 },
-            remainder = { 00000100 }
+            remainder = { 00000100 },
+            equal = { 00010000 },
+            notEqual = { 00010001 },
+            signedLess = { 00010010 },
+            signedLessEqual = { 00010011 },
+            signedGreater = { 00010100 },
+            signedGreaterEqual = { 00010101 },
+            unsignedLess = { 00010110 },
+            unsignedLessEqual = { 00010111 },
+            unsignedGreater = { 00011000 },
+            unsignedGreaterEqual = { 00011001 }
         };
         encode copyOperation sequence = alternatives {
             wordCopy = { 00000001 },
@@ -66,7 +76,8 @@ architecture Fetor {
             unsignedOutput = { 00001010 },
             booleanOutput = { 00001011 },
             characterOutput = { 00001100 },
-            textOutput = { 00001101 }
+            textOutput = { 00001101 },
+            nonzeroJump = { 00100001, off32 as target }
         };
         /* PDSL has no trap statement. The guarded invalid byte read raises
            the engine's memory exception before an out-of-bounds access.
@@ -122,9 +133,20 @@ architecture Fetor {
             let rhsValue = 0;
             when rhsConstant then rhsValue = Constants:8[rhsAddress];
             else rhsValue = Data:8[rhsAddress];
+            /* Flipping the sign bit maps signed ordering to unsigned ordering. */
+            when signedLess or signedLessEqual or signedGreater or signedGreaterEqual then {
+                lhsValue = lhsValue ^ 0x8000000000000000;
+                rhsValue = rhsValue ^ 0x8000000000000000;
+            }
             let result = lhsValue + rhsValue;
             when quotient then result = lhsValue / rhsValue;
             when remainder then result = lhsValue % rhsValue;
+            when equal then result = lhsValue == rhsValue;
+            when notEqual then result = lhsValue != rhsValue;
+            when signedLess or unsignedLess then result = lhsValue < rhsValue;
+            when signedLessEqual or unsignedLessEqual then result = lhsValue <= rhsValue;
+            when signedGreater or unsignedGreater then result = lhsValue > rhsValue;
+            when signedGreaterEqual or unsignedGreaterEqual then result = lhsValue >= rhsValue;
             Data:8[dstAddress] = result;
             pc = pc + 15;
         };
@@ -246,7 +268,16 @@ architecture Fetor {
                     length = length - 1;
                 }
             }
-            pc = pc + 6;
+            when nonzeroJump then {
+                if rhsValue != 0 then {
+                    if target > 0xffff then { let invalid = Code[0x10000]; }
+                    pc = target;
+                } else pc = pc + 10;
+            } else pc = pc + 6;
+        };
+        instruction jump = { 00100000, off32 as target } {
+            if target > 0xffff then { let invalid = Code[0x10000]; }
+            pc = target;
         };
         /* Bootstrap helper; calls and stack frame management come later. */
         instruction setfp = { 00000111, off32 as value } {
@@ -386,9 +417,25 @@ architecture Fetor {
             (rhs) "[[{1}]]" when rhsIndirect,
             (rhs) "[[FP{1}]]" when rhsFrameIndirect,
             (rhs) "({1})" when rhsConstant;
+        format conditionalTarget of
+            (rhs, target) "[{1}], {2}" when rhsDirect,
+            (rhs, target) "[FP{1}], {2}" when rhsFrame,
+            (rhs, target) "[[{1}]], {2}" when rhsIndirect,
+            (rhs, target) "[[FP{1}]], {2}" when rhsFrameIndirect,
+            (rhs, target) "({1}), {2}" when rhsConstant;
         mnemonic add64 for binary64 (...) triple when addition;
         mnemonic udiv64 for binary64 (...) triple when quotient;
         mnemonic urem64 for binary64 (...) triple when remainder;
+        mnemonic eq64 for binary64 (...) triple when equal;
+        mnemonic ne64 for binary64 (...) triple when notEqual;
+        mnemonic slt64 for binary64 (...) triple when signedLess;
+        mnemonic sle64 for binary64 (...) triple when signedLessEqual;
+        mnemonic sgt64 for binary64 (...) triple when signedGreater;
+        mnemonic sge64 for binary64 (...) triple when signedGreaterEqual;
+        mnemonic ult64 for binary64 (...) triple when unsignedLess;
+        mnemonic ule64 for binary64 (...) triple when unsignedLessEqual;
+        mnemonic ugt64 for binary64 (...) triple when unsignedGreater;
+        mnemonic uge64 for binary64 (...) triple when unsignedGreaterEqual;
         mnemonic mov64 for copy (...) pair when wordCopy;
         mnemonic mov32 for copy (...) pair when pointerCopy;
         mnemonic neg64 for copy (...) pair when negation;
@@ -399,6 +446,8 @@ architecture Fetor {
         mnemonic outbool for source64 (...) source when booleanOutput;
         mnemonic outchar for source64 (...) source when characterOutput;
         mnemonic outtext for source64 (...) source when textOutput;
+        mnemonic jnz for source64 (...) conditionalTarget when nonzeroJump;
+        mnemonic jmp for jump (target) "{1}";
         mnemonic setfp (value) "{1}";
         mnemonic hlt();
 }

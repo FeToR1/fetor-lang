@@ -10,6 +10,32 @@
 namespace fetor::vm {
 namespace {
 
+const char* mnemonic(Comparison comparison) {
+    switch (comparison) {
+        case Comparison::Equal:
+            return "eq64";
+        case Comparison::NotEqual:
+            return "ne64";
+        case Comparison::SignedLess:
+            return "slt64";
+        case Comparison::SignedLessEqual:
+            return "sle64";
+        case Comparison::SignedGreater:
+            return "sgt64";
+        case Comparison::SignedGreaterEqual:
+            return "sge64";
+        case Comparison::UnsignedLess:
+            return "ult64";
+        case Comparison::UnsignedLessEqual:
+            return "ule64";
+        case Comparison::UnsignedGreater:
+            return "ugt64";
+        case Comparison::UnsignedGreaterEqual:
+            return "uge64";
+    }
+    throw std::logic_error("Unexpected comparison");
+}
+
 const char* mnemonic(OutputFormat format) {
     switch (format) {
         case OutputFormat::Byte:
@@ -45,13 +71,30 @@ struct AssemblyWriter {
     void operator()(const SetFP& instruction) const {
         output << "setfp " << instruction.address;
     }
+    void binary(const char* mnemonic, const FrameSlot& target,
+                const Operand& left, const Operand& right) const {
+        output << mnemonic << ' ';
+        operand(target);
+        output << ", ";
+        operand(left);
+        output << ", ";
+        operand(right);
+    }
     void operator()(const Add64& instruction) const {
-        output << "add64 ";
-        operand(instruction.target);
-        output << ", ";
-        operand(instruction.left);
-        output << ", ";
-        operand(instruction.right);
+        binary("add64", instruction.target, instruction.left,
+               instruction.right);
+    }
+    void operator()(const Compare64& instruction) const {
+        binary(mnemonic(instruction.comparison), instruction.target,
+               instruction.left, instruction.right);
+    }
+    void operator()(const Jump& instruction) const {
+        output << "jmp " << instruction.target.name;
+    }
+    void operator()(const JumpIfNonzero& instruction) const {
+        output << "jnz ";
+        operand(instruction.condition);
+        output << ", " << instruction.target.name;
     }
     void operator()(const SetRV64& instruction) const {
         output << "setrv64 ";
@@ -83,6 +126,9 @@ std::uint32_t instructionSize(const Instruction& instruction) {
     return std::visit(Overloaded{
                           [](const SetFP&) { return 5u; },
                           [](const Add64&) { return 15u; },
+                          [](const Compare64&) { return 15u; },
+                          [](const Jump&) { return 5u; },
+                          [](const JumpIfNonzero&) { return 10u; },
                           [](const SetRV64&) { return 6u; },
                           [](const Move64&) { return 10u; },
                           [](const Negate64&) { return 10u; },

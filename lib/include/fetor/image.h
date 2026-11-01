@@ -26,6 +26,33 @@ struct Add64 {
     FrameSlot target;
     Operand left, right;
 };
+enum class Comparison {
+    Equal,
+    NotEqual,
+    SignedLess,
+    SignedLessEqual,
+    SignedGreater,
+    SignedGreaterEqual,
+    UnsignedLess,
+    UnsignedLessEqual,
+    UnsignedGreater,
+    UnsignedGreaterEqual
+};
+struct Compare64 {
+    Comparison comparison;
+    FrameSlot target;
+    Operand left, right;
+};
+struct CodeLabel {
+    std::string name;
+};
+struct Jump {
+    CodeLabel target;
+};
+struct JumpIfNonzero {
+    Operand condition;
+    CodeLabel target;
+};
 struct SetRV64 {
     Operand value;
 };
@@ -43,8 +70,8 @@ struct Output {
     Operand value;
 };
 struct Halt {};
-using Instruction =
-    std::variant<SetFP, Add64, SetRV64, Move64, Negate64, Output, Halt>;
+using Instruction = std::variant<SetFP, Add64, Compare64, Jump, JumpIfNonzero,
+                                 SetRV64, Move64, Negate64, Output, Halt>;
 
 struct CodeFragment {
     std::string name;
