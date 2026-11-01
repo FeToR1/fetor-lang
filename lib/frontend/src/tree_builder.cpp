@@ -198,7 +198,9 @@ Block buildBlock(Parser::BlockContext* context) {
 std::unique_ptr<Node> buildStatement(Parser::StatementContext* context) {
     if (auto* print = context->printStatement()) {
         auto result = makeNode<Print>(print);
-        result->value = buildExpression(print->expr());
+        result->value = buildExpression(print->expr(0));
+        if (print->expr().size() == 2)
+            result->newline = buildExpression(print->expr(1));
         return result;
     }
     if (auto* expression = context->expressionStatement())

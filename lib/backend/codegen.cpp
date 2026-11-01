@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
@@ -238,10 +239,25 @@ class Generator {
         else if (type.isScalar(TypeKind::String))
             format = vm::OutputFormat::Text;
         auto value = lower(operation);
+        const auto* flag = print.newline
+                               ? std::get_if<LiteralOp>(&print.newline->data)
+                               : nullptr;
+        std::optional<vm::Operand> newline;
+        if (print.newline && !flag) newline = lower(*print.newline);
         emit(vm::Output{format, std::move(value)}, operation.location);
+        if (flag && flag->spelling == "false") return;
+        std::optional<vm::CodeLabel> done;
+        if (newline) {
+            const auto append = freshLabel();
+            done = freshLabel();
+            emit(vm::JumpIfNonzero{*newline, append}, operation.location);
+            emit(vm::Jump{*done}, operation.location);
+            begin(append);
+        }
         emit(vm::Output{vm::OutputFormat::Byte,
                         constant(10u, operation.location)},
              operation.location);
+        if (done) begin(*done);
     }
     vm::Comparison comparison(BinaryOperator operation, const Type& type,
                               SourceLocation location) const {

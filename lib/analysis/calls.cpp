@@ -20,7 +20,10 @@ struct CallCollector {
     }
     void operator()(const Branch& branch) const { (*this)(branch.condition); }
     void operator()(const Return& result) const { (*this)(result.value); }
-    void operator()(const PrintValue& print) const { (*this)(print.value); }
+    void operator()(const PrintValue& print) const {
+        (*this)(print.value);
+        if (print.newline) (*this)(print.newline);
+    }
     void operator()(const LocalDeclaration&) const {}
     void operator()(const Exit&) const {}
     void operator()(const Jump&) const {}

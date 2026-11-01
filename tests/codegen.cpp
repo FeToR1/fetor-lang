@@ -223,6 +223,30 @@ void checkPrint() {
     const auto tooLarge = "function main() as int print(\"" +
                           std::string(65536, 'x') + "\"); 0 end function";
     rejects(tooLarge, "Constants bank");
+
+    const auto prompts = compile(
+        "function main() as int print(\"< \", false); dim x as int x = "
+        "input(); "
+        "print(\"> \", false); print(x); 0 end function");
+    require(std::holds_alternative<fetor::vm::ProgramImage>(prompts),
+            "Inline prompts and input must compile together");
+    using F = fetor::vm::OutputFormat;
+    std::vector<F> formats;
+    for (const auto& value :
+         instructions(std::get<fetor::vm::ProgramImage>(prompts)))
+        if (const auto* output = std::get_if<fetor::vm::Output>(&value))
+            formats.push_back(output->format);
+    require(formats == std::vector<F>{F::Text, F::Text, F::Signed, F::Byte},
+            "false must omit newlines and ordinary print must retain one");
+    const auto dynamic = compile(
+        "function main() as int print(42, line()); 0 end function "
+        "function line() as bool true end function");
+    require(std::holds_alternative<fetor::vm::ProgramImage>(dynamic),
+            "A computed newline argument must compile and include its callee");
+    instruction<fetor::vm::JumpIfNonzero>(
+        std::get<fetor::vm::ProgramImage>(dynamic));
+    rejects("function main() as int print(input(), false); 0 end function",
+            "Cannot infer type of input");
 }
 
 void checkIntegerPrintFormats() {

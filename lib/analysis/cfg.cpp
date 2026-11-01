@@ -71,7 +71,9 @@ class CFGBuilder : public Visitor {
     }
 
     void visit(const Print& print) override {
-        append(PrintValue{ops_.build(*print.value)});
+        append(
+            PrintValue{ops_.build(*print.value),
+                       print.newline ? ops_.build(*print.newline) : nullptr});
     }
 
     void visit(const If& branch) override {

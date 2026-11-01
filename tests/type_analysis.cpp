@@ -94,11 +94,17 @@ void checkPrimitives() {
             "Print operands must contribute calls to the call graph");
     for (const std::string name :
          {"bool", "byte", "int", "uint", "long", "ulong", "char", "string"})
-        valid("function f(x as " + name + ") as int print(x); 0 end function");
+        valid("function f(x as " + name +
+              ") as int print(x, false); print(x, true); 0 end function");
     invalid("function f(x as int()) as int print(x); 0 end function",
             "Printing is not yet supported");
     invalid("function f(x as Record) as int print(x); 0 end function",
             "Printing is not yet supported");
+    invalid("function f(x as int()) as int print(x, false); 0 end function",
+            "Printing is not yet supported");
+    invalid("function f() as int print(1, 0); 0 end function",
+            "expected bool, got int");
+    valid("function f() as int print(1, input()); 0 end function");
     for (const std::string name : {"bool", "byte", "int", "uint", "long",
                                    "ulong", "char", "string", "Record"})
         valid("function identity(x as " + name + ") as " + name +

@@ -36,7 +36,7 @@ ifStatement: IF expr THEN block (ELIF expr THEN block)* (ELSE block)? END IF;
 whileStatement: WHILE expr block WEND;
 doStatement: DO block LOOP (WHILE | UNTIL) expr;
 breakStatement: BREAK;
-printStatement: PRINT LPAREN expr RPAREN ';';
+printStatement: PRINT LPAREN expr (',' expr)? RPAREN ';';
 expressionStatement: expr ';';
 
 expr: assignmentExpr;

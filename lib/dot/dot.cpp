@@ -92,6 +92,7 @@ class DotWriter : public Visitor {
     std::size_t write(const PrintValue& print) {
         const auto id = node("print");
         edge(id, write(print.value), "value");
+        if (print.newline) edge(id, write(print.newline), "newline");
         return id;
     }
 
@@ -153,6 +154,7 @@ class DotWriter : public Visitor {
     void visit(const Print& print) override {
         const auto id = node("print");
         edge(id, *print.value, "value");
+        if (print.newline) edge(id, *print.newline, "newline");
     }
 
     void visit(const Expression& expression) override {

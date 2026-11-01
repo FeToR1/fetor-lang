@@ -121,6 +121,11 @@ class TypeChecker : public Visitor {
         if (value && value->type != Type{} && !value->type.isBuiltinScalar())
             error(*print.value, "Printing is not yet supported for " +
                                     value->type.toString());
+        if (print.newline) {
+            const Type boolean{TypeKind::Bool};
+            expect(*print.newline, infer(*print.newline, &boolean), boolean,
+                   "print newline argument");
+        }
     }
     void visit(const Declaration& declaration) override {
         auto& bindings = declarations_[&declaration];

@@ -158,6 +158,7 @@ struct Result : Visitable<Result> {
 struct Print : Visitable<Print> {
     using Visitable::Visitable;
     std::unique_ptr<Expression> value;
+    std::unique_ptr<Expression> newline;  // Omitted means true.
 };
 
 struct Declaration : Visitable<Declaration> {
