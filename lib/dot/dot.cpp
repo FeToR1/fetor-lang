@@ -57,6 +57,7 @@ std::string label(const LiteralOp& literal) {
 }
 std::string label(const InputExpr&) { return "input"; }
 std::string label(const InputOp&) { return "input"; }
+std::string label(const ArrayOp&) { return "array"; }
 std::string label(const AssignExpr&) { return "operator: ="; }
 std::string label(const AssignOp&) { return "operator: ="; }
 std::string label(const ApplyExpr&) { return "callOrIndexer"; }
@@ -201,6 +202,12 @@ class DotWriter : public Visitor {
     void children(std::size_t, const LocalBinding&, const Type&) {}
     void children(std::size_t, const LiteralOp&, const Type&) {}
     void children(std::size_t, const InputOp&, const Type&) {}
+    void children(std::size_t id, const ArrayOp& array, const Type&) {
+        std::size_t i = 0;
+        forEachOperand(array, [&](const Op& child) {
+            operand(id, child, "dimension " + std::to_string(++i));
+        });
+    }
     void children(std::size_t id, const UnaryOp& unary, const Type&) {
         operand(id, *unary.operand, "operand 1");
     }

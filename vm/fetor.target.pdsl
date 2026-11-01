@@ -97,6 +97,10 @@ architecture Fetor {
             characterInput = { 01000100 },
             textInput = { 01000101 }
         };
+        encode arrayOperation sequence = alternatives {
+            elementAddress = { 01001001 },
+            dimensionLength = { 01001010 }
+        };
         encode sourceOperation sequence = alternatives {
             byteOutput = { 00000101 },
             resultValue = { 00001000 },
@@ -544,6 +548,114 @@ architecture Fetor {
                 ilen = ilen + 1;
             }
         };
+        instruction allocateArray = { 01001000, sequence dstOperand,
+                                      off32 as rank, 00000 } {
+            let address = dst;
+            when dstFrame or dstFrameIndirect then {
+                address = fp + dst;
+                if dst >= 0x80000000 then address = address - 0x100000000;
+            }
+            when dstIndirect or dstFrameIndirect then {
+                if address < 0 || address > 0xfffc then { let invalid = Data[0x10000]; }
+                address = Data:4[address];
+            }
+            if address < 0 || address > 0xfff8 || rank == 0 || rank > 0x1fff ||
+               sp < fp || sp > hp || hp > 0x10000 || (rank * 8) > (sp - fp) then {
+                let invalid = Data[0x10000];
+            }
+            let header = 8 + (rank * 4);
+            if header > hp - sp then { let invalid = Data[0x10000]; }
+            let limit = (hp - (sp + header)) / 8;
+            let arguments = sp - (rank * 8);
+            let total = 1;
+            let index = 0;
+            while index < rank do {
+                let size = Data:8[arguments + (index * 8)];
+                if size > 0xffffffff then { let invalid = Data[0x10000]; }
+                if size == 0 then total = 0;
+                index = index + 1;
+            }
+            index = 0;
+            while index < rank do {
+                let size = Data:8[arguments + (index * 8)];
+                if size != 0 then {
+                    if total > limit / size then { let invalid = Data[0x10000]; }
+                }
+                total = total * size;
+                index = index + 1;
+            }
+            let start = hp - (header + (total * 8));
+            Data:4[start] = rank;
+            Data:4[start + 4] = total;
+            index = 0;
+            while index < rank do {
+                Data:4[(start + 8) + (index * 4)] = Data:8[arguments + (index * 8)];
+                index = index + 1;
+            }
+            index = 0;
+            while index < total do {
+                Data:8[(start + header) + (index * 8)] = 0;
+                index = index + 1;
+            }
+            hp = start;
+            Data:8[address] = start;
+            pc = pc + 10;
+        };
+        instruction arrayQuery = { sequence arrayOperation, sequence dstOperand,
+                                   sequence rhsOperand, off32 as argument, 00 } {
+            let address = dst;
+            when dstFrame or dstFrameIndirect then {
+                address = fp + dst;
+                if dst >= 0x80000000 then address = address - 0x100000000;
+            }
+            when dstIndirect or dstFrameIndirect then {
+                if address < 0 || address > 0xfffc then { let invalid = Data[0x10000]; }
+                address = Data:4[address];
+            }
+            let source = rhs;
+            when rhsFrame or rhsFrameIndirect then {
+                source = fp + rhs;
+                if rhs >= 0x80000000 then source = source - 0x100000000;
+            }
+            when rhsIndirect or rhsFrameIndirect then {
+                if source < 0 || source > 0xfffc then { let invalid = Data[0x10000]; }
+                source = Data:4[source];
+            }
+            if address < 0 || address > 0xfff8 || source < 0 || source > 0xfff8 then {
+                let invalid = Data[0x10000];
+            }
+            let reference = 0;
+            when rhsConstant then reference = Constants:8[source];
+            else reference = Data:8[source];
+            if reference == 0 || reference > 0xfff8 then { let invalid = Data[0x10000]; }
+            let rank = Data:4[reference];
+            let total = Data:4[reference + 4];
+            if rank == 0 || rank > (0x10000 - (reference + 8)) / 4 then { let invalid = Data[0x10000]; }
+            let header = 8 + (rank * 4);
+            if total > (0x10000 - (reference + header)) / 8 then { let invalid = Data[0x10000]; }
+            let result = 0;
+            when dimensionLength then {
+                if argument >= rank then { let invalid = Data[0x10000]; }
+                result = Data:4[(reference + 8) + (argument * 4)];
+            } else {
+                if argument != rank || sp < fp || sp > hp || (rank * 8) > (sp - fp) then {
+                    let invalid = Data[0x10000];
+                }
+                let index = 0;
+                let arguments = sp - (rank * 8);
+                while index < rank do {
+                    let size = Data:4[(reference + 8) + (index * 4)];
+                    let item = Data:8[arguments + (index * 8)];
+                    if item >= size then { let invalid = Data[0x10000]; }
+                    result = (result * size) + item;
+                    index = index + 1;
+                }
+                if result >= total then { let invalid = Data[0x10000]; }
+                result = (reference + header) + (result * 8);
+            }
+            Data:8[address] = result;
+            pc = pc + 14;
+        };
         instruction drop = { 00100111, off32 as size } {
             if sp < fp || sp > 0x10000 || sp > hp || size > sp - fp then {
                 let invalid = Data[0x10000];
@@ -760,5 +872,34 @@ architecture Fetor {
         mnemonic setfp (value) "{1}";
         mnemonic init();
         mnemonic readline();
+        format arrayOperands of
+            (dst, rhs, argument) "[{1}], [{2}], {3}" when dstDirect and rhsDirect,
+            (dst, rhs, argument) "[{1}], [FP{2}], {3}" when dstDirect and rhsFrame,
+            (dst, rhs, argument) "[{1}], [[{2}]], {3}" when dstDirect and rhsIndirect,
+            (dst, rhs, argument) "[{1}], [[FP{2}]], {3}" when dstDirect and rhsFrameIndirect,
+            (dst, rhs, argument) "[{1}], ({2}), {3}" when dstDirect and rhsConstant,
+            (dst, rhs, argument) "[FP{1}], [{2}], {3}" when dstFrame and rhsDirect,
+            (dst, rhs, argument) "[FP{1}], [FP{2}], {3}" when dstFrame and rhsFrame,
+            (dst, rhs, argument) "[FP{1}], [[{2}]], {3}" when dstFrame and rhsIndirect,
+            (dst, rhs, argument) "[FP{1}], [[FP{2}]], {3}" when dstFrame and rhsFrameIndirect,
+            (dst, rhs, argument) "[FP{1}], ({2}), {3}" when dstFrame and rhsConstant,
+            (dst, rhs, argument) "[[{1}]], [{2}], {3}" when dstIndirect and rhsDirect,
+            (dst, rhs, argument) "[[{1}]], [FP{2}], {3}" when dstIndirect and rhsFrame,
+            (dst, rhs, argument) "[[{1}]], [[{2}]], {3}" when dstIndirect and rhsIndirect,
+            (dst, rhs, argument) "[[{1}]], [[FP{2}]], {3}" when dstIndirect and rhsFrameIndirect,
+            (dst, rhs, argument) "[[{1}]], ({2}), {3}" when dstIndirect and rhsConstant,
+            (dst, rhs, argument) "[[FP{1}]], [{2}], {3}" when dstFrameIndirect and rhsDirect,
+            (dst, rhs, argument) "[[FP{1}]], [FP{2}], {3}" when dstFrameIndirect and rhsFrame,
+            (dst, rhs, argument) "[[FP{1}]], [[{2}]], {3}" when dstFrameIndirect and rhsIndirect,
+            (dst, rhs, argument) "[[FP{1}]], [[FP{2}]], {3}" when dstFrameIndirect and rhsFrameIndirect,
+            (dst, rhs, argument) "[[FP{1}]], ({2}), {3}" when dstFrameIndirect and rhsConstant;
+        format allocation of
+            (dst, rank) "[{1}], {2}" when dstDirect,
+            (dst, rank) "[FP{1}], {2}" when dstFrame,
+            (dst, rank) "[[{1}]], {2}" when dstIndirect,
+            (dst, rank) "[[FP{1}]], {2}" when dstFrameIndirect;
+        mnemonic allocarray for allocateArray (...) allocation;
+        mnemonic arrayaddr for arrayQuery (...) arrayOperands when elementAddress;
+        mnemonic arraylen for arrayQuery (...) arrayOperands when dimensionLength;
         mnemonic hlt();
 }

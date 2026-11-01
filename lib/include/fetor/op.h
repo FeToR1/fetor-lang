@@ -22,6 +22,9 @@ struct LiteralOp {
     std::string spelling;
 };
 struct InputOp {};
+struct ArrayOp {
+    std::vector<OpPtr> dimensions;
+};
 
 using UnaryOp = UnaryNode<Op>;
 using ChainOp = ChainNode<Op>;
@@ -43,8 +46,8 @@ struct CallOp {
 };
 
 struct Op {
-    using Data = std::variant<LocalBinding, LiteralOp, InputOp, UnaryOp,
-                              ChainOp, IndexOp, AssignOp, CallOp>;
+    using Data = std::variant<LocalBinding, LiteralOp, InputOp, ArrayOp,
+                              UnaryOp, ChainOp, IndexOp, AssignOp, CallOp>;
 
     Op(SourceLocation location, Type type, Data data)
         : location(location), type(std::move(type)), data(std::move(data)) {}
@@ -66,6 +69,10 @@ template <typename Action>
 void forEachOperand(const LiteralOp&, Action) {}
 template <typename Action>
 void forEachOperand(const InputOp&, Action) {}
+template <typename Action>
+void forEachOperand(const ArrayOp& array, Action action) {
+    for (const auto& dimension : array.dimensions) action(*dimension);
+}
 template <typename Action>
 void forEachOperand(const AssignOp& assignment, Action action) {
     if (const auto* index = std::get_if<IndexOp>(&assignment.target))

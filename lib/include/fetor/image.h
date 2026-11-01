@@ -27,7 +27,11 @@ inline FrameSlot parameterSlot(std::size_t index, std::size_t count) {
 struct ConstantRef {
     std::string name;
 };
-using Operand = std::variant<FrameSlot, ConstantRef>;
+struct IndirectSlot {
+    FrameSlot address;
+};
+using Destination = std::variant<FrameSlot, IndirectSlot>;
+using Operand = std::variant<FrameSlot, IndirectSlot, ConstantRef>;
 
 struct SetFP {
     static constexpr std::uint32_t encodedSize = 5;
@@ -119,7 +123,7 @@ struct SetRV64 {
 };
 struct Move64 {
     static constexpr std::uint32_t encodedSize = 10;
-    FrameSlot target;
+    Destination target;
     Operand value;
 };
 struct Negate64 {
@@ -147,6 +151,23 @@ struct Output {
     OutputFormat format;
     Operand value;
 };
+struct AllocateArray {
+    static constexpr std::uint32_t encodedSize = 10;
+    FrameSlot target;
+    std::uint32_t rank;
+};
+struct ArrayAddress {
+    static constexpr std::uint32_t encodedSize = 14;
+    FrameSlot target;
+    Operand array;
+    std::uint32_t rank;
+};
+struct ArrayLength {
+    static constexpr std::uint32_t encodedSize = 14;
+    FrameSlot target;
+    Operand array;
+    std::uint32_t dimension;
+};
 struct Halt {
     static constexpr std::uint32_t encodedSize = 1;
 };
@@ -154,7 +175,7 @@ using Instruction =
     std::variant<Initialize, SetFP, Arithmetic64, Compare64, Jump,
                  JumpIfNonzero, Call, Enter, Return, GetRV64, Push64, Drop,
                  SetRV64, Move64, Negate64, BitNot64, ReadLine, ParseInput,
-                 Output, Halt>;
+                 Output, AllocateArray, ArrayAddress, ArrayLength, Halt>;
 
 struct CodeFragment {
     std::string name;

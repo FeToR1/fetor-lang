@@ -121,7 +121,15 @@ struct AssemblyWriter {
     void operand(const ConstantRef& constant) const {
         output << '(' << constant.name << ')';
     }
-    void operand(const Operand& value) const {
+    void operand(const IndirectSlot& slot) const {
+        // A pointer occupies the low 32 bits of a big-endian VM word.
+        output << '[';
+        operand(FrameSlot{slot.address.offset +
+                          static_cast<std::int32_t>(wordSize - addressSize)});
+        output << ']';
+    }
+    template <typename... T>
+    void operand(const std::variant<T...>& value) const {
         std::visit([&](const auto& node) { operand(node); }, value);
     }
     void operator()(const SetFP& instruction) const {
@@ -175,7 +183,8 @@ struct AssemblyWriter {
         output << "setrv64 ";
         operand(instruction.value);
     }
-    void copy(const char* mnemonic, const FrameSlot& target,
+    template <typename Target>
+    void copy(const char* mnemonic, const Target& target,
               const Operand& value) const {
         output << mnemonic << ' ';
         operand(target);
@@ -199,6 +208,24 @@ struct AssemblyWriter {
     void operator()(const Output& instruction) const {
         output << mnemonic(instruction.format) << ' ';
         operand(instruction.value);
+    }
+    void operator()(const AllocateArray& instruction) const {
+        output << "allocarray ";
+        operand(instruction.target);
+        output << ", " << instruction.rank;
+    }
+    void arrayQuery(const char* name, FrameSlot target, const Operand& array,
+                    std::uint32_t argument) const {
+        copy(name, target, array);
+        output << ", " << argument;
+    }
+    void operator()(const ArrayAddress& instruction) const {
+        arrayQuery("arrayaddr", instruction.target, instruction.array,
+                   instruction.rank);
+    }
+    void operator()(const ArrayLength& instruction) const {
+        arrayQuery("arraylen", instruction.target, instruction.array,
+                   instruction.dimension);
     }
     void operator()(const Halt&) const { output << "hlt"; }
 };

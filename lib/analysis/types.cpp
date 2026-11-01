@@ -84,11 +84,11 @@ class TypeChecker : public Visitor {
             parameters.push_back(id);
         }
         if (function_.body) checkStatements(*function_.body);
-        for (const auto* input : inputs_) {
-            const auto found = types_.find(input);
+        for (const auto& [expression, builtin] : contextual_) {
+            const auto found = types_.find(expression);
             if (found == types_.end() || found->second.type == Type{})
-                error(*input,
-                      "Cannot infer type of input(): provide a typed context");
+                error(*expression, std::string("Cannot infer type of ") +
+                                       builtin + "(): provide a typed context");
         }
         return parameters;
     }
@@ -118,7 +118,9 @@ class TypeChecker : public Visitor {
     void visit(const Expression& expression) override { infer(expression); }
     void visit(const Print& print) override {
         const auto value = infer(*print.value);
-        if (value && value->type != Type{} && !value->type.isBuiltinScalar())
+        auto element = value ? value->type : Type{};
+        while (element.isArray()) element = element.elementType();
+        if (value && value->type != Type{} && !element.isBuiltinScalar())
             error(*print.value, "Printing is not yet supported for " +
                                     value->type.toString());
         if (print.newline) {
@@ -157,7 +159,7 @@ class TypeChecker : public Visitor {
     std::unordered_map<std::string, std::vector<Binding>> locals_;
     std::vector<std::vector<std::string>> scopeNames_;
     LocalId nextLocalId_ = 0;
-    std::unordered_set<const Expression*> inputs_;
+    std::unordered_map<const Expression*, const char*> contextual_;
 
     void checkStatements(const Block& block) {
         for (const auto& statement : block.statements) statement->accept(*this);
@@ -223,7 +225,7 @@ class TypeChecker : public Visitor {
     Checked infer(const InputExpr&, const Expression& expression,
                   const Type* expected) {
         if (!expected || *expected == Type{}) {
-            inputs_.insert(&expression);
+            contextual_.emplace(&expression, "input");
             return Value{};
         }
         if (!expected->isBuiltinScalar()) {
@@ -231,6 +233,31 @@ class TypeChecker : public Visitor {
             return std::nullopt;
         }
         return Value{*expected};
+    }
+    Checked inferArray(const ApplyExpr& array, const Expression& expression,
+                       const Type* expected) {
+        if (array.arguments.empty()) {
+            error(expression, "array() needs at least one dimension");
+            return std::nullopt;
+        }
+        for (const auto& dimension : array.arguments) {
+            const auto size = infer(*dimension);
+            if (size && size->type != Type{} && !size->type.isIntegerScalar())
+                error(*dimension, "Array size must be an integer");
+        }
+        if (!expected || *expected == Type{}) {
+            contextual_.emplace(&expression, "array");
+            return Value{};
+        }
+        if (!expected->isArray()) {
+            error(expression, "array() requires an array type context");
+            return std::nullopt;
+        }
+        if (expected->outerRank() != array.arguments.size()) {
+            error(expression, "Array dimension count does not match its type");
+            return std::nullopt;
+        }
+        return Value{*expected, Value::ArrayCreation{}};
     }
     Checked infer(const UnaryExpr& unary, const Expression& expression,
                   const Type* expected) {
@@ -339,11 +366,13 @@ class TypeChecker : public Visitor {
         return left;
     }
     Checked infer(const ApplyExpr& apply, const Expression& expression,
-                  const Type*) {
+                  const Type* expected) {
         const auto& base = *apply.base;
         std::vector<Checked> arguments;
         if (const auto* name = std::get_if<NameExpr>(&base.data);
             name && !findLocal(name->name)) {
+            if (name->name == "array" && !functions_.count(name->name))
+                return inferArray(apply, expression, expected);
             const auto found = functions_.find(name->name);
             if (found == functions_.end()) {
                 error(base, "Unknown function '" + name->name + "'");

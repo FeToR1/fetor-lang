@@ -11,7 +11,7 @@ namespace fetor {
 using GenerationResult =
     std::variant<vm::ProgramImage, std::vector<AnalysisError>>;
 
-// Generates reachable scalar functions, starting at main() as int.
+// Generates reachable functions with builtin scalar/array values from main().
 // Fails without returning a partial image when analysis/code generation fails.
 GenerationResult generate(const AnalysisResult& analysis);
 

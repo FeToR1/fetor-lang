@@ -1,3 +1,35 @@
 function main() as int
     repl()
 end function
+
+
+function repl() as int
+    dim state, num as int
+    dim op as string
+
+    state = 0;
+    while true
+        print("< ", false);
+        op = input();
+        print("< ", false);
+        num = input();
+        if op == "-" then
+            state = state - num;
+        elif op == "+" then
+            state = state + num;
+        elif op == "*" then
+            state = state * num;
+        elif op == "/" then
+            state = state / num;
+        elif op == "exit" then
+            break
+        elif op == "fib" then
+            state = fib(num);
+        elif op == "fib2" then
+            state = fibOnArrays(num);
+        end if
+        print("> ", false);
+        print(state);
+    wend
+    0
+end function

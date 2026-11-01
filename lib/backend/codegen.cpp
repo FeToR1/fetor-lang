@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "fetor/utils/overloaded.h"
 #include "target.h"
 
 namespace fetor {
@@ -36,7 +37,7 @@ class Generator {
    private:
     void buildFunction() {
         const auto& function = *graph_->function;
-        requireScalar(function.returnType, function.location);
+        requireValue(function.returnType, function.location);
         locals_.clear();
         frameBytes_ = 0;
         nextLabel_ = 0;
@@ -44,8 +45,8 @@ class Generator {
         if (count > (vm::bankSize - vm::frameHeaderSize) / vm::wordSize)
             fail(function.location, "Function parameters exceed the Data bank");
         for (std::size_t i = 0; i < count; ++i) {
-            requireScalar(function.parameters[i].type,
-                          function.parameters[i].location);
+            requireValue(function.parameters[i].type,
+                         function.parameters[i].location);
             locals_.emplace(graph_->parameterIds.at(i),
                             vm::parameterSlot(i, count));
         }
@@ -160,7 +161,7 @@ class Generator {
         return reference;
     }
     void allocate(const LocalDeclaration& declaration) {
-        requireScalar(declaration.type, declaration.location);
+        requireValue(declaration.type, declaration.location);
         for (const auto& local : declaration.variables)
             locals_.emplace(local.id, temporary(declaration.location));
     }
@@ -174,9 +175,7 @@ class Generator {
                               : std::nullopt;
         std::optional<vm::Operand> newline;
         if (print.newline && !flag) newline = lower(*print.newline);
-        emit(
-            vm::Output{backend::outputFormat(operation.type), std::move(value)},
-            operation.location);
+        output(operation.type, std::move(value), operation.location);
         if (flag && !*flag) return;
         std::optional<vm::CodeLabel> done;
         if (newline) {
@@ -190,6 +189,77 @@ class Generator {
                         constant(10u, operation.location)},
              operation.location);
         if (done) begin(*done);
+    }
+    void output(const Type& type, vm::Operand value, SourceLocation location) {
+        if (!type.isArray()) {
+            emit(vm::Output{backend::outputFormat(type), std::move(value)},
+                 location);
+            return;
+        }
+        const auto present = freshLabel(), done = freshLabel();
+        emit(vm::JumpIfNonzero{value, present}, location);
+        emit(vm::Output{vm::OutputFormat::Text,
+                        constant(std::string("null"), location)},
+             location);
+        emit(vm::Jump{done}, location);
+        begin(present);
+        std::vector<vm::FrameSlot> indices;
+        outputDimensions(type.elementType(), value, type.outerRank(), indices,
+                         location);
+        begin(done);
+    }
+    void outputDimensions(const Type& element, const vm::Operand& array,
+                          std::size_t rank, std::vector<vm::FrameSlot>& indices,
+                          SourceLocation location) {
+        const auto byte = [&](unsigned value) {
+            emit(vm::Output{vm::OutputFormat::Byte, constant(value, location)},
+                 location);
+        };
+        byte('[');
+        const auto length = compute<vm::ArrayLength>(
+            location, array, static_cast<std::uint32_t>(indices.size()));
+        const auto index = temporary(location);
+        emit(vm::Move64{index, constant(0u, location)}, location);
+        const auto loop = freshLabel(), body = freshLabel(),
+                   done = freshLabel();
+        begin(loop);
+        auto condition = compute<vm::Compare64>(
+            location, vm::Comparison::UnsignedLess, index, length);
+        emit(vm::JumpIfNonzero{condition, body}, location);
+        emit(vm::Jump{done}, location);
+        begin(body);
+        const auto separator = freshLabel(), item = freshLabel();
+        emit(vm::JumpIfNonzero{index, separator}, location);
+        emit(vm::Jump{item}, location);
+        begin(separator);
+        byte(',');
+        byte(' ');
+        begin(item);
+        indices.push_back(index);
+        if (indices.size() < rank) {
+            outputDimensions(element, array, rank, indices, location);
+        } else {
+            for (const auto& value : indices) emit(vm::Push64{value}, location);
+            const auto address = temporary(location);
+            emit(vm::ArrayAddress{address, array,
+                                  static_cast<std::uint32_t>(rank)},
+                 location);
+            emit(vm::Drop{static_cast<std::uint32_t>(rank * vm::wordSize)},
+                 location);
+            const auto quote = element.isScalar(TypeKind::String) ? '"'
+                               : element.isScalar(TypeKind::Char) ? '\''
+                                                                  : 0;
+            if (quote) byte(quote);
+            output(element, vm::IndirectSlot{address}, location);
+            if (quote) byte(quote);
+        }
+        indices.pop_back();
+        emit(vm::Arithmetic64{index, vm::Arithmetic::Add, index,
+                              constant(1u, location)},
+             location);
+        emit(vm::Jump{loop}, location);
+        begin(done);
+        byte(']');
     }
     vm::Operand logical(const ChainOp& chain, SourceLocation location) {
         const auto result = temporary(location);
@@ -212,7 +282,7 @@ class Generator {
         return result;
     }
     vm::Operand lower(const Op& operation) {
-        requireScalar(operation.type, operation.location);
+        requireValue(operation.type, operation.location);
         return std::visit(
             [&](const auto& node) { return lower(node, operation); },
             operation.data);
@@ -226,6 +296,19 @@ class Generator {
         return compute<vm::ParseInput>(operation.location,
                                        backend::inputFormat(operation.type));
     }
+    vm::Operand lower(const ArrayOp& array, const Op& operation) {
+        for (const auto& dimension : array.dimensions) {
+            auto value = lower(*dimension);
+            emit(vm::Push64{std::move(value)}, dimension->location);
+        }
+        auto result = compute<vm::AllocateArray>(
+            operation.location,
+            static_cast<std::uint32_t>(array.dimensions.size()));
+        emit(vm::Drop{static_cast<std::uint32_t>(array.dimensions.size() *
+                                                 vm::wordSize)},
+             operation.location);
+        return result;
+    }
     vm::Operand lower(const LocalBinding& local, const Op& operation) {
         // Freeze the read before evaluating operands with side
         // effects.
@@ -233,12 +316,17 @@ class Generator {
     }
     vm::Operand lower(const AssignOp& assignment, const Op& operation) {
         auto value = lower(*assignment.value);
-        const auto* local = std::get_if<LocalBinding>(&assignment.target);
-        if (!local)
-            fail(operation.location,
-                 "Array assignment is not yet supported by code "
-                 "generation");
-        emit(vm::Move64{locals_.at(local->id), value}, operation.location);
+        auto target =
+            std::visit(Overloaded{
+                           [&](const LocalBinding& local) -> vm::Destination {
+                               return locals_.at(local.id);
+                           },
+                           [&](const IndexOp& index) -> vm::Destination {
+                               return elementAddress(index, operation.location);
+                           },
+                       },
+                       assignment.target);
+        emit(vm::Move64{std::move(target), value}, operation.location);
         return value;
     }
     vm::Operand lower(const CallOp& call, const Op& operation) {
@@ -302,12 +390,30 @@ class Generator {
         });
         return value;
     }
-    vm::Operand lower(const IndexOp&, const Op& operation) {
-        fail(operation.location,
-             "Unsupported expression in this code generation stage");
+    vm::IndirectSlot elementAddress(const IndexOp& index,
+                                    SourceLocation location) {
+        auto array = lower(*index.base);
+        for (const auto& item : index.indices) {
+            auto value = lower(*item);
+            emit(vm::Push64{std::move(value)}, item->location);
+        }
+        const auto address = temporary(location);
+        emit(vm::ArrayAddress{address, std::move(array),
+                              static_cast<std::uint32_t>(index.indices.size())},
+             location);
+        emit(vm::Drop{static_cast<std::uint32_t>(index.indices.size() *
+                                                 vm::wordSize)},
+             location);
+        return {address};
     }
-    void requireScalar(const Type& type, SourceLocation location) const {
-        if (!type.isBuiltinScalar())
+    vm::Operand lower(const IndexOp& index, const Op& operation) {
+        return compute<vm::Move64>(operation.location,
+                                   elementAddress(index, operation.location));
+    }
+    void requireValue(const Type& type, SourceLocation location) const {
+        auto element = type;
+        while (element.isArray()) element = element.elementType();
+        if (!element.isBuiltinScalar())
             fail(location, "This type is not yet supported by code generation");
     }
 };

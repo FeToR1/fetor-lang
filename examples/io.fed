@@ -27,34 +27,3 @@ function inputDemo() as int
     print(text == "fib");
     0
 end function
-
-# Calculator: operation and number, one per line; exit also reads a number.
-function repl() as int
-    dim state, num as int
-    dim op as string
-    dim flag as bool
-    flag = true;
-    state = 0;
-    while flag
-        print("< ", false);
-        op = input();
-        print("< ", false);
-        num = input();
-        if op == "-" then
-            state = state - num;
-        elif op == "+" then
-            state = state + num;
-        elif op == "*" then
-            state = state * num;
-        elif op == "/" then
-            state = state / num;
-        elif op == "exit" then
-            flag = false;
-        elif op == "fib" then
-            state = fib(num);
-        end if
-        print("> ", false);
-        print(state);
-    wend
-    0
-end function

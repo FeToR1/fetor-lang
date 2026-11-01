@@ -468,6 +468,28 @@ void checkCodeLimit() {
         "Code bank");
 }
 
+void checkArrays() {
+    const auto result = compile(
+        "function main() as int dim a as int(,) a = array(3, 4); "
+        "a(1, 2) = 7; print(a); a(1, 2) end function");
+    require(std::holds_alternative<fetor::vm::ProgramImage>(result),
+            "Array allocation, reads, writes and printing must compile");
+    const auto& image = std::get<fetor::vm::ProgramImage>(result);
+    require(instruction<fetor::vm::AllocateArray>(image).rank == 2 &&
+                instruction<fetor::vm::ArrayAddress>(image).rank == 2,
+            "Array operations must retain their rank");
+    std::ostringstream text;
+    fetor::vm::writeAssembly(image, text);
+    require(text.str().find("[[FP+") != std::string::npos &&
+                text.str().find("arraylen") != std::string::npos,
+            "Elements must use indirect addressing and shape-aware printing");
+    const auto returned = compile(
+        "function make() as int() array(3) end function "
+        "function main() as int dim a as int() a = make(); a(0) end function");
+    require(std::holds_alternative<fetor::vm::ProgramImage>(returned),
+            "Arrays must pass through the existing call ABI");
+}
+
 }  // namespace
 
 int main() {
@@ -483,6 +505,7 @@ int main() {
         checkBlockOrder();
         checkCalls();
         checkInputAndArithmetic();
+        checkArrays();
         checkCodeLimit();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

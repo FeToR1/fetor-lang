@@ -39,6 +39,9 @@ struct LowerExpression {
         std::vector<OpPtr> arguments;
         for (const auto& argument : apply.arguments)
             arguments.push_back(ops.build(*argument));
+        if (std::holds_alternative<ExpressionInfo::ArrayCreation>(
+                info.category))
+            return ArrayOp{std::move(arguments)};
         if (std::holds_alternative<ExpressionInfo::Index>(info.category))
             return IndexOp{ops.build(*apply.base), std::move(arguments)};
         return CallOp{std::get<NameExpr>(apply.base->data).name,

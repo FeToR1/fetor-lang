@@ -15,11 +15,13 @@ struct ExpressionInfo {
         LocalId id;
     };
     struct Index {};
+    struct ArrayCreation {};
 
     Type type;
-    std::variant<RValue, Variable, Index> category = RValue{};
+    std::variant<RValue, Variable, Index, ArrayCreation> category = RValue{};
     bool assignable() const {
-        return !std::holds_alternative<RValue>(category);
+        return std::holds_alternative<Variable>(category) ||
+               std::holds_alternative<Index>(category);
     }
 };
 

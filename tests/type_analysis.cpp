@@ -96,12 +96,10 @@ void checkPrimitives() {
          {"bool", "byte", "int", "uint", "long", "ulong", "char", "string"})
         valid("function f(x as " + name +
               ") as int print(x, false); print(x, true); 0 end function");
-    invalid("function f(x as int()) as int print(x); 0 end function",
-            "Printing is not yet supported");
+    valid("function f(x as int()) as int print(x); 0 end function");
     invalid("function f(x as Record) as int print(x); 0 end function",
             "Printing is not yet supported");
-    invalid("function f(x as int()) as int print(x, false); 0 end function",
-            "Printing is not yet supported");
+    valid("function f(x as int()) as int print(x, false); 0 end function");
     invalid("function f() as int print(1, 0); 0 end function",
             "expected bool, got int");
     valid("function f() as int print(1, input()); 0 end function");
@@ -260,6 +258,27 @@ void checkCallsAndSignatures() {
 }
 
 void checkArrays() {
+    valid("function f() as int() array(3) end function");
+    valid(
+        "function f() as int dim a as int(,) a = array(3, 4); a(0, 0) end "
+        "function");
+    valid(
+        "function f() as int dim a as int()() a = array(2); a(0) = array(3); "
+        "a(0)(0) end function");
+    valid(
+        "function take(a as int()) as int function f() as int take(array(4)) "
+        "end function");
+    valid(
+        "function array(x as int) as int x end function function f() as int "
+        "array(3) end function");
+    invalid("function f() as int() array() end function",
+            "at least one dimension");
+    invalid("function f() as int() array(true) end function",
+            "size must be an integer");
+    invalid("function f() as int(,) array(3) end function", "dimension count");
+    invalid("function f() as int array(3) end function", "array type context");
+    invalid("function f() as int print(array(3)); 0 end function",
+            "Cannot infer type of array");
     valid("function f(data as int()) as int data(0) = 2; data(0) end function");
     valid("function f(data as int(,)) as int data(0, 1) end function");
     valid("function f(data as int()(,)) as int data(0, 1)(2) end function");
@@ -305,6 +324,7 @@ void checkTypedOperations() {
     require(result.callGraph.edges.count({"f", "get"}) == 1,
             "Calls nested inside index results must enter the call graph");
 }
+
 
 void checkFilesAndRecovery() {
     std::vector<fetor::SourceFile> files;

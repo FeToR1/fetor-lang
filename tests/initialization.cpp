@@ -59,6 +59,8 @@ void checkInitialized() {
              "dim x as int sink(x = 1, x); x",
              "dim i as int data(i) = (i = 1); i",
              "dim array as int() array = data; array(0) = 1; array(0)",
+             "dim a as int() a = array(3); a(0)",
+             "dim x as int dim a as int() a = array(x = 3); x",
              "dim x as int if flag and ((x = 1) > 0) then x else 0 end if",
              "dim x as int if flag or ((x = 1) > 0) then 0 else x end if",
              "dim x as int if !(flag and ((x = 1) > 0)) then 0 else x end if",
