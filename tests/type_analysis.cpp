@@ -47,6 +47,14 @@ void invalid(const std::string& source, const std::string& message) {
 }
 
 void checkPrimitives() {
+    invalid(
+        "function f() as int if false then 0 elif 1 then 1 else 2 end "
+        "if end function",
+        "Condition must have type bool");
+    invalid(
+        "function f() as int if false then 0 elif true then false else "
+        "2 end if end function",
+        "expected int, got bool");
     for (const std::string name :
          {"bool", "byte", "int", "uint", "long", "ulong", "char", "string"})
         valid("function read() as " + name + " input() end function");

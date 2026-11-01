@@ -39,6 +39,8 @@ void checkInitialized() {
              "dim x, y as int x = y = 1; x + y",
              "dim x, y as int x = (y = 1) + y; x",
              "dim x as int if flag then x = 1; else x = 2; end if x",
+             "dim x as int if flag then x = 1; elif !flag then x = 2; else "
+             "x = 3; end if x",
              "dim x as int if flag then 0 else x = 1; end if x",
              "dim x as int if flag then x = 1; else 0 end if x",
              "dim x as int if flag then 0 end if x = 1; x",
@@ -85,6 +87,9 @@ void checkUninitialized() {
              {"dim x as int x = x + 1; x", "x"},
              {"dim x, y as int x = 1; y", "y"},
              {"dim x as int if flag then x = 1; end if x", "x"},
+             {"dim x as int if flag then x = 1; elif !flag then x = 2; end "
+              "if x",
+              "x"},
              {"dim x as int while flag x = 1; wend x", "x"},
              {"dim x as int do use(x); x = 1; loop while flag x", "x"},
              {"dim x as int do if flag then break end if x = 1; loop until "

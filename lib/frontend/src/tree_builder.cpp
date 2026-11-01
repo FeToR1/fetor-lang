@@ -212,9 +212,23 @@ std::unique_ptr<Node> buildStatement(Parser::StatementContext* context) {
     }
     if (auto* branch = context->ifStatement()) {
         auto result = makeNode<If>(branch);
-        result->condition = buildExpression(branch->expr());
-        result->thenBody = buildBlock(branch->block(0));
-        if (branch->ELSE()) result->elseBody = buildBlock(branch->block(1));
+        auto* current = result.get();
+        const auto conditions = branch->expr();
+        const auto bodies = branch->block();
+        // Each elif is an ordinary if inside the preceding else.
+        for (std::size_t i = 0; i < conditions.size(); ++i) {
+            if (i != 0) {
+                auto next = std::make_unique<If>(
+                    locationOf(branch->ELIF(i - 1)->getSymbol()));
+                current->elseBody.emplace(next->location);
+                auto* nested = next.get();
+                current->elseBody->statements.push_back(std::move(next));
+                current = nested;
+            }
+            current->condition = buildExpression(conditions[i]);
+            current->thenBody = buildBlock(bodies[i]);
+        }
+        if (branch->ELSE()) current->elseBody = buildBlock(bodies.back());
         return result;
     }
     if (auto* loop = context->whileStatement()) {

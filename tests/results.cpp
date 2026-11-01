@@ -106,6 +106,46 @@ void checkAst() {
     }
 }
 
+void checkElif() {
+    const std::string source =
+        "function f(x as int) as int\n"
+        "if x < 0 then\n -1\n"
+        "elif x == 0 then\n 0\n"
+        "elif x < 10 then\n 1\n"
+        "else\n 2\nend if\nend function";
+    auto parsed = parse(source);
+    const auto* branch = dynamic_cast<const fetor::If*>(
+        parsed.tree->functions[0]->body->statements[0].get());
+    for (std::size_t line : {2u, 4u, 6u}) {
+        require(branch && branch->location.line == line && branch->elseBody,
+                "Each elif must retain its source location and continuation");
+        require(branch->thenBody.statements.size() == 1 &&
+                    dynamic_cast<const fetor::Result*>(
+                        branch->thenBody.statements[0].get()),
+                "Every branch must keep its own function result");
+        const auto* next = branch->elseBody->statements.at(0).get();
+        if (line == 6)
+            require(dynamic_cast<const fetor::Result*>(next),
+                    "The final else must remain the fallback block");
+        branch = dynamic_cast<const fetor::If*>(next);
+    }
+    auto analysis = analyze(source);
+    const auto& graph = analysis.functions.at(0);
+    require(count<fetor::Branch>(graph) == 3 &&
+                count<fetor::Return>(graph) == 4 &&
+                count<fetor::Exit>(graph) == 0,
+            "An elif chain must branch in order and return on every path");
+    for (const std::string body : {
+             "if true then 1 elif false 2 end if",
+             "if true then 1 else 2 elif false then 3 end if",
+         }) {
+        auto invalid =
+            fetor::parse("function f() as int " + body + " end function");
+        require(!invalid.tree && !invalid.errors.empty(),
+                "Rejected malformed elif ordering or missing then");
+    }
+}
+
 void checkGuard() {
     auto analysis = analyze(
         "function f(flag as bool) as int "
@@ -449,6 +489,7 @@ void checkLineBoundaries() {
 int main() {
     try {
         checkAst();
+        checkElif();
         checkGuard();
         checkBothBranches();
         checkLoops();

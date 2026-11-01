@@ -32,7 +32,7 @@ statement
 
 varStatement: DIM identifierList AS typeRef;
 identifierList: IDENTIFIER (',' IDENTIFIER)*;
-ifStatement: IF expr THEN block (ELSE block)? END IF;
+ifStatement: IF expr THEN block (ELIF expr THEN block)* (ELSE block)? END IF;
 whileStatement: WHILE expr block WEND;
 doStatement: DO block LOOP (WHILE | UNTIL) expr;
 breakStatement: BREAK;
@@ -77,6 +77,7 @@ DIM: 'dim';
 IF: 'if';
 THEN: 'then';
 ELSE: 'else';
+ELIF: 'elif';
 WHILE: 'while';
 WEND: 'wend';
 DO: 'do';
