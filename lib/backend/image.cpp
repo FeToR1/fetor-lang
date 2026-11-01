@@ -216,28 +216,7 @@ std::size_t constantSize(const ConstantValue& value) {
 }
 
 std::uint32_t instructionSize(const Instruction& instruction) {
-    return std::visit(Overloaded{
-                          [](const SetFP&) { return 5u; },
-                          [](const Initialize&) { return 1u; },
-                          [](const Arithmetic64&) { return 15u; },
-                          [](const Compare64&) { return 15u; },
-                          [](const Jump&) { return 5u; },
-                          [](const JumpIfNonzero&) { return 10u; },
-                          [](const Call&) { return 5u; },
-                          [](const Enter&) { return 5u; },
-                          [](const Return&) { return 1u; },
-                          [](const GetRV64&) { return 6u; },
-                          [](const Push64&) { return 6u; },
-                          [](const Drop&) { return 5u; },
-                          [](const SetRV64&) { return 6u; },
-                          [](const Move64&) { return 10u; },
-                          [](const Negate64&) { return 10u; },
-                          [](const BitNot64&) { return 10u; },
-                          [](const ParseInput&) { return 6u; },
-                          [](const ReadLine&) { return 1u; },
-                          [](const Output&) { return 6u; },
-                          [](const Halt&) { return 1u; },
-                      },
+    return std::visit([](const auto& value) { return value.encodedSize; },
                       instruction);
 }
 

@@ -30,9 +30,12 @@ struct ConstantRef {
 using Operand = std::variant<FrameSlot, ConstantRef>;
 
 struct SetFP {
+    static constexpr std::uint32_t encodedSize = 5;
     std::uint32_t address;
 };
-struct Initialize {};
+struct Initialize {
+    static constexpr std::uint32_t encodedSize = 1;
+};
 enum class Arithmetic {
     Add,
     Subtract,
@@ -50,6 +53,7 @@ enum class Arithmetic {
     UnsignedShiftRight
 };
 struct Arithmetic64 {
+    static constexpr std::uint32_t encodedSize = 15;
     FrameSlot target;
     Arithmetic operation;
     Operand left, right;
@@ -69,6 +73,7 @@ enum class Comparison {
     TextNotEqual
 };
 struct Compare64 {
+    static constexpr std::uint32_t encodedSize = 15;
     FrameSlot target;
     Comparison comparison;
     Operand left, right;
@@ -77,55 +82,74 @@ struct CodeLabel {
     std::string name;
 };
 struct Jump {
+    static constexpr std::uint32_t encodedSize = 5;
     CodeLabel target;
 };
 struct JumpIfNonzero {
+    static constexpr std::uint32_t encodedSize = 10;
     Operand condition;
     CodeLabel target;
 };
 struct Call {
+    static constexpr std::uint32_t encodedSize = 5;
     CodeLabel target;
 };
 struct Enter {
+    static constexpr std::uint32_t encodedSize = 5;
     std::uint32_t bytes;
 };
-struct Return {};
+struct Return {
+    static constexpr std::uint32_t encodedSize = 1;
+};
 struct GetRV64 {
+    static constexpr std::uint32_t encodedSize = 6;
     FrameSlot target;
 };
 struct Push64 {
+    static constexpr std::uint32_t encodedSize = 6;
     Operand value;
 };
 struct Drop {
+    static constexpr std::uint32_t encodedSize = 5;
     std::uint32_t bytes;
 };
 struct SetRV64 {
+    static constexpr std::uint32_t encodedSize = 6;
     Operand value;
 };
 struct Move64 {
+    static constexpr std::uint32_t encodedSize = 10;
     FrameSlot target;
     Operand value;
 };
 struct Negate64 {
+    static constexpr std::uint32_t encodedSize = 10;
     FrameSlot target;
     Operand value;
 };
 struct BitNot64 {
+    static constexpr std::uint32_t encodedSize = 10;
     FrameSlot target;
     Operand value;
 };
 enum class InputFormat { Signed, Unsigned, Byte, Boolean, Character, Text };
-struct ReadLine {};
+struct ReadLine {
+    static constexpr std::uint32_t encodedSize = 1;
+};
 struct ParseInput {
+    static constexpr std::uint32_t encodedSize = 6;
     FrameSlot target;
     InputFormat format;
 };
 enum class OutputFormat { Byte, Signed, Unsigned, Boolean, Character, Text };
 struct Output {
+    static constexpr std::uint32_t encodedSize = 6;
     OutputFormat format;
     Operand value;
 };
-struct Halt {};
+struct Halt {
+    static constexpr std::uint32_t encodedSize = 1;
+};
 using Instruction =
     std::variant<Initialize, SetFP, Arithmetic64, Compare64, Jump,
                  JumpIfNonzero, Call, Enter, Return, GetRV64, Push64, Drop,
