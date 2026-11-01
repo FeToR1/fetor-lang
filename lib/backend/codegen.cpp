@@ -1,5 +1,6 @@
 #include "fetor/codegen.h"
 
+#include <algorithm>
 #include <charconv>
 #include <string_view>
 #include <unordered_map>
@@ -12,38 +13,71 @@ namespace {
 
 class Generator {
    public:
-    explicit Generator(const FunctionCFG& graph) : graph_(graph) {}
+    Generator(const AnalysisResult& analysis, const FunctionCFG& main)
+        : analysis_(analysis), graph_(&main), functions_{&main} {}
 
     vm::ProgramImage build() {
-        const auto& function = *graph_.function;
-        if (function.name != "main")
-            fail(function.location, "Entry function 'main' is required");
+        const auto& function = *graph_->function;
         if (!function.parameters.empty() ||
             !function.returnType.isScalar(TypeKind::Int))
             fail(function.location,
                  "Code generation currently requires main() as int");
+        begin({"start"});
+        emit(vm::SetFP{0}, function.location);
+        emit(vm::Enter{0}, function.location);
+        emit(vm::Call{{"main_entry"}}, function.location);
+        emit(vm::Halt{}, function.location);
+        for (std::size_t i = 0; i < functions_.size(); ++i) {
+            graph_ = functions_[i];
+            buildFunction();
+        }
+        image_.data.push_back({"stack", vm::bankSize});
+        return std::move(image_);
+    }
+
+   private:
+    void buildFunction() {
+        const auto& function = *graph_->function;
+        requireScalar(function.returnType, function.location);
+        locals_.clear();
+        frameBytes_ = 0;
+        nextLabel_ = 0;
+        const auto count = function.parameters.size();
+        if (count > (vm::bankSize - vm::frameHeaderSize) / 8)
+            fail(function.location, "Function parameters exceed the Data bank");
+        for (std::size_t i = 0; i < count; ++i) {
+            requireScalar(function.parameters[i].type,
+                          function.parameters[i].location);
+            const auto offset = static_cast<std::int32_t>(vm::frameHeaderSize +
+                                                          8 * (count - i));
+            locals_.emplace(graph_->parameterIds.at(i), vm::FrameSlot{-offset});
+        }
         // Allocate each local once, independently of block emission order.
-        for (const auto& block : graph_.blocks)
+        for (const auto& block : graph_->blocks)
             if (const auto* execution = std::get_if<Execute>(&block.terminator))
                 if (const auto* declaration =
                         std::get_if<LocalDeclaration>(&execution->statement))
                     allocate(*declaration);
         begin({function.name + "_entry"});
-        emit(vm::SetFP{0}, function.location);
+        const auto entry = image_.code.size() - 1;
+        emit(vm::Enter{0},
+             function.location);  // Patched after temporaries are known.
         nextBlock_ = 0;
-        jump(graph_.entry);
-        for (BlockId id = 0; id < graph_.blocks.size(); ++id) {
+        jump(graph_->entry);
+        for (BlockId id = 0; id < graph_->blocks.size(); ++id) {
             nextBlock_ = id + 1;
             begin(label(id));
             std::visit([&](const auto& node) { lower(node); },
-                       graph_.blocks[id].terminator);
+                       graph_->blocks[id].terminator);
         }
-        if (frameBytes_) image_.data.push_back({"frame", frameBytes_});
-        return std::move(image_);
+        std::get<vm::Enter>(image_.code[entry].instructions[0]).bytes =
+            frameBytes_;
     }
 
-   private:
-    const FunctionCFG& graph_;
+    const AnalysisResult& analysis_;
+    const FunctionCFG* graph_;
+    std::vector<const FunctionCFG*>
+        functions_;  // Reachable definitions, also the worklist.
     vm::ProgramImage image_;
     std::unordered_map<vm::ConstantValue, vm::ConstantRef> constants_;
     std::unordered_map<LocalId, vm::FrameSlot> locals_;
@@ -54,10 +88,10 @@ class Generator {
     std::size_t nextLabel_ = 0;
 
     vm::CodeLabel label(BlockId id) const {
-        return {graph_.function->name + "_b" + std::to_string(id)};
+        return {graph_->function->name + "_b" + std::to_string(id)};
     }
     vm::CodeLabel freshLabel() {
-        return {graph_.function->name + "_logic" +
+        return {graph_->function->name + "_logic" +
                 std::to_string(nextLabel_++)};
     }
     void begin(const vm::CodeLabel& label) {
@@ -65,7 +99,7 @@ class Generator {
     }
     void jump(BlockId target) {
         if (target != nextBlock_)
-            emit(vm::Jump{label(target)}, graph_.function->location);
+            emit(vm::Jump{label(target)}, graph_->function->location);
     }
     void lower(const Execute& execution) {
         std::visit([&](const auto& statement) { lower(statement); },
@@ -82,15 +116,15 @@ class Generator {
     void lower(const Return& result) {
         auto value = lower(*result.value);
         emit(vm::SetRV64{std::move(value)}, result.value->location);
-        emit(vm::Halt{}, result.value->location);
+        emit(vm::Return{}, result.value->location);
     }
     void lower(const Exit&) {
-        fail(graph_.function->location,
+        fail(graph_->function->location,
              "Unexpected function fallthrough in code generation");
     }
 
     [[noreturn]] void fail(SourceLocation location, std::string message) const {
-        throw AnalysisError{graph_.sourceName, location, std::move(message)};
+        throw AnalysisError{graph_->sourceName, location, std::move(message)};
     }
     std::uint32_t reserve(std::uint32_t& used, std::size_t bytes,
                           SourceLocation location, const char* bank,
@@ -110,7 +144,8 @@ class Generator {
     }
     vm::FrameSlot temporary(SourceLocation location) {
         return {static_cast<std::int32_t>(
-            reserve(frameBytes_, 8, location, "Data"))};
+            reserve(frameBytes_, 8, location, "Data",
+                    vm::bankSize - vm::frameHeaderSize))};
     }
     template <typename Instruction, typename... Operands>
     vm::Operand compute(SourceLocation location, Operands... operands) {
@@ -281,6 +316,32 @@ class Generator {
                          operation.location);
                     return value;
                 },
+                [&](const CallOp& call) -> vm::Operand {
+                    const auto definition = std::find_if(
+                        analysis_.functions.begin(), analysis_.functions.end(),
+                        [&](const FunctionCFG& candidate) {
+                            return candidate.function->name == call.function;
+                        });
+                    if (definition == analysis_.functions.end())
+                        fail(operation.location, "Function '" + call.function +
+                                                     "' has no definition");
+                    if (std::find(functions_.begin(), functions_.end(),
+                                  &*definition) == functions_.end())
+                        functions_.push_back(&*definition);
+                    for (const auto& argument : call.arguments) {
+                        auto value = lower(*argument);
+                        emit(vm::Push64{std::move(value)}, argument->location);
+                    }
+                    emit(vm::Call{{call.function + "_entry"}},
+                         operation.location);
+                    if (!call.arguments.empty())
+                        emit(vm::Drop{static_cast<std::uint32_t>(
+                                 8 * call.arguments.size())},
+                             operation.location);
+                    const auto result = temporary(operation.location);
+                    emit(vm::GetRV64{result}, operation.location);
+                    return result;
+                },
                 [&](const UnaryOp& unary) -> vm::Operand {
                     auto value = lower(*unary.operand);
                     if (unary.operation == UnaryOperator::Positive)
@@ -338,17 +399,19 @@ class Generator {
 
 GenerationResult generate(const AnalysisResult& analysis) {
     if (!analysis.errors.empty()) return analysis.errors;
-    if (analysis.functions.size() != 1) {
+    const auto main =
+        std::find_if(analysis.functions.begin(), analysis.functions.end(),
+                     [](const FunctionCFG& graph) {
+                         return graph.function->name == "main";
+                     });
+    if (main == analysis.functions.end()) {
         const auto source =
             analysis.files.empty() ? "<program>" : analysis.files.front().name;
         return std::vector<AnalysisError>{
-            {source,
-             {},
-             "Code generation currently requires exactly one function "
-             "definition: main"}};
+            {source, {}, "Entry function 'main' is required"}};
     }
     try {
-        return Generator(analysis.functions.front()).build();
+        return Generator(analysis, *main).build();
     } catch (const AnalysisError& error) {
         return std::vector<AnalysisError>{error};
     }

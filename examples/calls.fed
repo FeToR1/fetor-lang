@@ -1,0 +1,22 @@
+# Compile together with loops.fed.
+function main() as int
+    print(whileCount());
+    print(doWhileCount());
+    print(doUntilCount());
+    print(sum(20, 22));
+    print(fib(0));
+    print(fib(1));
+    print(fib(8));
+    0
+end function
+
+function sum(a as int, b as int) as int
+    a + b
+end function
+
+function fib(n as int) as int
+    if n < 2 then
+        n
+    end if
+    fib(n - 1) + fib(n - 2)
+end function
