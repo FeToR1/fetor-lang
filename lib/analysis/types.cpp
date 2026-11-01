@@ -29,6 +29,7 @@ bool sameSignature(const Function& left, const Function& right) {
 std::optional<Type> binaryType(BinaryOperator op, const Type& left,
                                const Type& right) {
     const bool same = left == right;
+    const bool integers = left.isIntegerScalar() && right.isIntegerScalar();
     switch (op) {
         case BinaryOperator::And:
         case BinaryOperator::Or:
@@ -37,26 +38,24 @@ std::optional<Type> binaryType(BinaryOperator op, const Type& left,
             break;
         case BinaryOperator::Equal:
         case BinaryOperator::NotEqual:
-            if (same &&
-                (left.isIntegerScalar() || left.isScalar(TypeKind::Char) ||
-                 left.isScalar(TypeKind::Bool) ||
-                 left.isScalar(TypeKind::String)))
+            if (integers || (same && (left.isScalar(TypeKind::Char) ||
+                                      left.isScalar(TypeKind::Bool) ||
+                                      left.isScalar(TypeKind::String))))
                 return Type{TypeKind::Bool};
             break;
         case BinaryOperator::Less:
         case BinaryOperator::LessEqual:
         case BinaryOperator::Greater:
         case BinaryOperator::GreaterEqual:
-            if (same &&
-                (left.isIntegerScalar() || left.isScalar(TypeKind::Char)))
+            if (integers || (same && left.isScalar(TypeKind::Char)))
                 return Type{TypeKind::Bool};
             break;
         case BinaryOperator::ShiftLeft:
         case BinaryOperator::ShiftRight:
-            if (left.isIntegerScalar() && right.isIntegerScalar()) return left;
+            if (integers) return promotedInteger(left);
             break;
         default:
-            if (same && left.isIntegerScalar()) return left;
+            if (integers) return commonInteger(left, right);
     }
     return std::nullopt;
 }
@@ -66,12 +65,14 @@ class TypeChecker : public Visitor {
     TypeChecker(const Function& function, const std::string& sourceName,
                 const Functions& functions, ExpressionTypes& types,
                 DeclarationBindings& declarations,
+                IntegerConversions& conversions,
                 std::vector<AnalysisError>& errors)
         : function_(function),
           sourceName_(sourceName),
           functions_(functions),
           types_(types),
           declarations_(declarations),
+          conversions_(conversions),
           errors_(errors) {}
 
     std::vector<LocalId> check() {
@@ -151,6 +152,7 @@ class TypeChecker : public Visitor {
     const Functions& functions_;
     ExpressionTypes& types_;
     DeclarationBindings& declarations_;
+    IntegerConversions& conversions_;
     std::vector<AnalysisError>& errors_;
     struct Binding {
         Value value;
@@ -182,6 +184,12 @@ class TypeChecker : public Visitor {
     }
     void expect(const Expression& expression, const Checked& actual,
                 const Type& expected, const std::string& context) {
+        if (actual && actual->type.isIntegerScalar() &&
+            expected.isIntegerScalar()) {
+            if (actual->type != expected)
+                conversions_.insert_or_assign(&expression, expected);
+            return;
+        }
         if (actual && actual->type != Type{} && actual->type != expected)
             error(expression, "Type mismatch in " + context + ": expected " +
                                   expected.toString() + ", got " +
@@ -271,7 +279,9 @@ class TypeChecker : public Visitor {
         if (unary.operation == UnaryOperator::Not
                 ? type.isScalar(TypeKind::Bool)
                 : type.isIntegerScalar())
-            return Value{type};
+            return Value{unary.operation == UnaryOperator::Not
+                             ? type
+                             : promotedInteger(type)};
         error(expression, std::string("Invalid operand for '") +
                               spelling(unary.operation) +
                               "': " + type.toString());
@@ -285,7 +295,8 @@ class TypeChecker : public Visitor {
         if (target && !target->assignable())
             error(*assignment.target,
                   "Assignment target must be a variable or array element");
-        if (target) expect(expression, value, target->type, "assignment");
+        if (target)
+            expect(*assignment.value, value, target->type, "assignment");
         return target ? Checked{Value{target->type}} : std::nullopt;
     }
     Checked combine(BinaryOperator operation, Checked left,
@@ -344,7 +355,7 @@ class TypeChecker : public Visitor {
             });
             return left;
         }
-        // Arithmetic operands share a type. A known operand can constrain
+        // A known operand or the surrounding context can constrain
         // inputs on either side, even when a nested arithmetic expression is
         // unresolved.
         std::vector<const Expression*> operands;
@@ -469,7 +480,7 @@ TypeInfo checkTypes(const std::vector<SourceFile>& files,
             const auto errorsBefore = errors.size();
             result.parameterIds[function.get()] =
                 TypeChecker(*function, file.name, functions, result.expressions,
-                            result.declarations, errors)
+                            result.declarations, result.conversions, errors)
                     .check();
             if (errors.size() != errorsBefore ||
                 functions.at(function->name).invalid)

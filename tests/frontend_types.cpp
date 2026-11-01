@@ -109,14 +109,24 @@ void checkMissingTypes() {
 
 void checkLiteralKinds() {
     using K = fetor::TypeKind;
-    for (const auto& [text, kind] :
-         std::vector<std::pair<std::string, K>>{{"true", K::Bool},
-                                                {"false", K::Bool},
-                                                {"'x'", K::Char},
-                                                {"\"text\"", K::String},
-                                                {"12", K::Int},
-                                                {"0x12", K::Int},
-                                                {"0b10", K::Int}}) {
+    for (const auto& [text, kind] : std::vector<std::pair<std::string, K>>{
+             {"true", K::Bool},
+             {"false", K::Bool},
+             {"'x'", K::Char},
+             {"\"text\"", K::String},
+             {"12", K::Int},
+             {"0x12", K::Int},
+             {"0b10", K::Int},
+             {"2147483648", K::Long},
+             {"0xffffffff", K::UInt},
+             {"0x100000000", K::Long},
+             {"0xffffffffffffffff", K::ULong},
+             {"42U", K::UInt},
+             {"42l", K::Long},
+             {"42uL", K::ULong},
+             {"42Lu", K::ULong},
+             {"4294967296U", K::ULong},
+             {"18446744073709551615UL", K::ULong}}) {
         auto parsed = fetor::parse("function literal() as " +
                                    fetor::Type{kind}.toString() + " " + text +
                                    " end function");
@@ -128,6 +138,16 @@ void checkLiteralKinds() {
             result &&
                 std::get<fetor::LiteralExpr>(result->value->data).type == kind,
             "The frontend must classify literal " + text);
+    }
+    for (const auto* text : {"9223372036854775808", "18446744073709551616U",
+                             "0x10000000000000000", "1UU", "1LLL"}) {
+        auto parsed = fetor::parse(std::string("function f() as int\n    ") +
+                                   text + "\nend function");
+        require(
+            !parsed.tree && !parsed.errors.empty() &&
+                parsed.errors.front().line == 2,
+            std::string("Invalid integer must report its source location: ") +
+                text);
     }
 }
 

@@ -147,13 +147,12 @@ void checkPrimitives() {
     valid("function f(a as long, b as long) as long a + b end function");
     valid(
         "function f(a as byte, shift as int) as byte a << shift end function");
-    invalid("function f() as long 1 end function", "expected long, got int");
+    valid("function f() as long 1 end function");
     invalid("function f() as int true end function", "expected int, got bool");
     invalid("function f() as int 'a' end function", "expected int, got char");
     invalid("function f() as int \"text\" end function",
             "expected int, got string");
-    invalid("function f(x as long) as long x + 1 end function",
-            "Invalid operand types");
+    valid("function f(x as long) as long x + 1 end function");
     invalid("function f() as string \"a\" + \"b\" end function",
             "Invalid operand types");
     invalid("function f() as int 1 + true end function",
@@ -325,6 +324,42 @@ void checkTypedOperations() {
             "Calls nested inside index results must enter the call graph");
 }
 
+void checkIntegerConversions() {
+    using K = fetor::TypeKind;
+    const std::vector<K> kinds{K::Byte, K::Int, K::UInt, K::Long, K::ULong};
+    const K common[5][5] = {{K::Int, K::Int, K::UInt, K::Long, K::ULong},
+                            {K::Int, K::Int, K::UInt, K::Long, K::ULong},
+                            {K::UInt, K::UInt, K::UInt, K::Long, K::ULong},
+                            {K::Long, K::Long, K::Long, K::Long, K::ULong},
+                            {K::ULong, K::ULong, K::ULong, K::ULong, K::ULong}};
+    for (std::size_t i = 0; i < kinds.size(); ++i)
+        for (std::size_t j = 0; j < kinds.size(); ++j) {
+            const auto type = fetor::Type{common[i][j]};
+            auto result = analyze(std::string("function f(a as ") +
+                                  fetor::spelling(kinds[i]) + ", b as " +
+                                  fetor::spelling(kinds[j]) + ") as " +
+                                  type.toString() + " a + b end function");
+            require(result.errors.empty(),
+                    "Mixed integer arithmetic must be valid");
+            const auto& graph = result.functions.at(0);
+            const auto& value = *std::get<fetor::Return>(
+                                     graph.blocks.at(graph.entry).terminator)
+                                     .value;
+            const auto& addition = std::get<fetor::ChainOp>(value.data);
+            require(value.type == type && addition.first->type == type &&
+                        addition.second->type == type,
+                    "Arithmetic must contain explicit conversions to the "
+                    "common type");
+        }
+    valid(
+        "function narrow(x as long) as byte x end function function f() as "
+        "uint narrow(-1) end function");
+    valid("function f() as int dim x as uint x = -1; x end function");
+    valid("function f(x as byte, n as ulong) as int x << n end function");
+    invalid("function f(x as int()) as uint() x end function", "Type mismatch");
+    invalid("function f(x as int) as bool x == true end function",
+            "Invalid operand types");
+}
 
 void checkFilesAndRecovery() {
     std::vector<fetor::SourceFile> files;
@@ -370,6 +405,7 @@ int main() {
         checkCallsAndSignatures();
         checkArrays();
         checkTypedOperations();
+        checkIntegerConversions();
         checkFilesAndRecovery();
         checkUndefinedLiteral();
     } catch (const std::exception& error) {

@@ -1,20 +1,12 @@
 #include "target.h"
 
-#include <charconv>
 #include <stdexcept>
 #include <string_view>
 
+#include "fetor/integer.h"
 #include "fetor/source.h"
 
 namespace fetor::backend {
-namespace {
-
-bool isSigned(const Type& type) {
-    return type.isScalar(TypeKind::Int) || type.isScalar(TypeKind::Long);
-}
-
-}  // namespace
-
 std::optional<bool> booleanLiteral(const Op& operation) {
     if (const auto* value = std::get_if<LiteralOp>(&operation.data);
         value && operation.type.isScalar(TypeKind::Bool))
@@ -57,24 +49,14 @@ vm::ConstantValue literalValue(const Op& operation, const std::string& source) {
         }
         return bytes;
     }
-    std::string_view digits = spelling;
-    const auto prefix = digits.substr(0, 2);
-    const int base = prefix == "0x" || prefix == "0X"   ? 16
-                     : prefix == "0b" || prefix == "0B" ? 2
-                                                        : 10;
-    if (base != 10) digits.remove_prefix(2);
-    std::uint64_t value = 0;
-    const auto parsed = std::from_chars(
-        digits.data(), digits.data() + digits.size(), value, base);
-    if (digits.empty() || parsed.ec != std::errc{} ||
-        parsed.ptr != digits.data() + digits.size())
-        fail("Literal cannot be represented in a 64-bit VM value");
-    return value;
+    return parseInteger(spelling).value;
 }
 
 vm::InputFormat inputFormat(const Type& type) {
     using F = vm::InputFormat;
-    if (isSigned(type)) return F::Signed;
+    if (type.isScalar(TypeKind::Int)) return F::Signed32;
+    if (type.isScalar(TypeKind::UInt)) return F::Unsigned32;
+    if (type.isSignedInteger()) return F::Signed;
     if (type.isScalar(TypeKind::Byte)) return F::Byte;
     if (type.isScalar(TypeKind::Bool)) return F::Boolean;
     if (type.isScalar(TypeKind::Char)) return F::Character;
@@ -82,9 +64,16 @@ vm::InputFormat inputFormat(const Type& type) {
     return F::Unsigned;
 }
 
+vm::IntegerFormat integerFormat(const Type& type) {
+    if (type.isScalar(TypeKind::Byte)) return vm::IntegerFormat::Byte;
+    if (type.isScalar(TypeKind::Int)) return vm::IntegerFormat::Signed32;
+    if (type.isScalar(TypeKind::UInt)) return vm::IntegerFormat::Unsigned32;
+    throw std::logic_error("Expected an integer narrower than 64 bits");
+}
+
 vm::OutputFormat outputFormat(const Type& type) {
     using F = vm::OutputFormat;
-    if (isSigned(type)) return F::Signed;
+    if (type.isSignedInteger()) return F::Signed;
     if (type.isScalar(TypeKind::Bool)) return F::Boolean;
     if (type.isScalar(TypeKind::Char)) return F::Character;
     if (type.isScalar(TypeKind::String)) return F::Text;
@@ -96,7 +85,7 @@ vm::Comparison comparison(BinaryOperator operation, const Type& type) {
         return operation == BinaryOperator::Equal
                    ? vm::Comparison::TextEqual
                    : vm::Comparison::TextNotEqual;
-    const bool signedValue = isSigned(type);
+    const bool signedValue = type.isSignedInteger();
     using C = vm::Comparison;
     switch (operation) {
         case BinaryOperator::Equal:
@@ -118,7 +107,7 @@ vm::Comparison comparison(BinaryOperator operation, const Type& type) {
 }
 
 vm::Arithmetic arithmetic(BinaryOperator operation, const Type& type) {
-    const bool signedValue = isSigned(type);
+    const bool signedValue = type.isSignedInteger();
     using A = vm::Arithmetic;
     switch (operation) {
         case BinaryOperator::Add:

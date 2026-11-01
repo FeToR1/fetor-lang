@@ -97,9 +97,10 @@ CHAR: 'char';
 STRING: 'string';
 
 BOOL_LIT: 'true' | 'false';
-HEX_LIT: '0' [xX] [0-9a-fA-F]+;
-BITS_LIT: '0' [bB] [01]+;
-DEC_LIT: [0-9]+;
+HEX_LIT: '0' [xX] [0-9a-fA-F]+ INTEGER_SUFFIX?;
+BITS_LIT: '0' [bB] [01]+ INTEGER_SUFFIX?;
+DEC_LIT: [0-9]+ INTEGER_SUFFIX?;
+fragment INTEGER_SUFFIX: [uU] [lL]? | [lL] [uU]?;
 STRING_LIT: '"' ( '\\' . | ~["\\] )* '"';
 CHAR_LIT: '\'' ~['] '\'';
 

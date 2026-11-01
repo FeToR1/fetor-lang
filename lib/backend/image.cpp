@@ -50,6 +50,10 @@ const char* mnemonic(InputFormat format) {
             return "parsei64";
         case InputFormat::Unsigned:
             return "parseu64";
+        case InputFormat::Signed32:
+            return "parsei32";
+        case InputFormat::Unsigned32:
+            return "parseu32";
         case InputFormat::Byte:
             return "parsebyte";
         case InputFormat::Boolean:
@@ -199,6 +203,25 @@ struct AssemblyWriter {
     }
     void operator()(const BitNot64& instruction) const {
         copy("not64", instruction.target, instruction.value);
+    }
+    void operator()(const ConvertInteger& instruction) const {
+        const char* name = nullptr;
+        switch (instruction.format) {
+            case IntegerFormat::Byte:
+                name = "castu8";
+                break;
+            case IntegerFormat::Signed32:
+                name = "casti32";
+                break;
+            case IntegerFormat::Unsigned32:
+                name = "castu32";
+                break;
+        }
+        copy(name, instruction.target, instruction.value);
+    }
+    void operator()(const CheckShift32& instruction) const {
+        output << "checkshift32 ";
+        operand(instruction.count);
     }
     void operator()(const ParseInput& instruction) const {
         output << mnemonic(instruction.format) << ' ';

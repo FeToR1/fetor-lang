@@ -3,9 +3,46 @@
 namespace fetor::detail {
 namespace {
 
+OpPtr convert(OpPtr value, const Type& type) {
+    if (value->type == type) return value;
+    const auto location = value->location;
+    return std::make_unique<Op>(location, type, ConvertOp{std::move(value)});
+}
+
+OpPtr buildChain(const OpBuilder& ops, const ChainExpr& chain,
+                 SourceLocation location) {
+    auto value = ops.build(*chain.first);
+    chain.forEachTail([&](const Expression& expression) {
+        auto right = ops.build(expression);
+        auto type = value->type;
+        if (type.isIntegerScalar() && right->type.isIntegerScalar()) {
+            const bool shift = chain.operation == BinaryOperator::ShiftLeft ||
+                               chain.operation == BinaryOperator::ShiftRight;
+            type = shift ? promotedInteger(type)
+                         : commonInteger(type, right->type);
+            const auto rightType = shift ? promotedInteger(right->type) : type;
+            value = convert(std::move(value), type);
+            right = convert(std::move(right), rightType);
+        }
+        if (isComparison(chain.operation)) type = Type{TypeKind::Bool};
+        if (auto* flat = std::get_if<ChainOp>(&value->data);
+            flat && flat->operation == chain.operation && value->type == type &&
+            !isComparison(chain.operation)) {
+            flat->rest.push_back(std::move(right));
+        } else {
+            value = std::make_unique<Op>(
+                location, type,
+                ChainOp{
+                    chain.operation, std::move(value), std::move(right), {}});
+        }
+    });
+    return value;
+}
+
 struct LowerExpression {
     const OpBuilder& ops;
     const ExpressionInfo& info;
+    SourceLocation location;
 
     Op::Data operator()(const NameExpr& name) const {
         return LocalBinding{
@@ -16,16 +53,13 @@ struct LowerExpression {
     }
     Op::Data operator()(const InputExpr&) const { return InputOp{}; }
     Op::Data operator()(const UnaryExpr& unary) const {
-        return UnaryOp{unary.operation, ops.build(*unary.operand)};
+        auto operand = ops.build(*unary.operand);
+        if (operand->type.isIntegerScalar())
+            operand = convert(std::move(operand), info.type);
+        return UnaryOp{unary.operation, std::move(operand)};
     }
     Op::Data operator()(const ChainExpr& chain) const {
-        ChainOp result{chain.operation,
-                       ops.build(*chain.first),
-                       ops.build(*chain.second),
-                       {}};
-        for (const auto& operand : chain.rest)
-            result.rest.push_back(ops.build(*operand));
-        return result;
+        return std::move(buildChain(ops, chain, location)->data);
     }
     Op::Data operator()(const AssignExpr& assignment) const {
         auto target = ops.build(*assignment.target);
@@ -52,10 +86,15 @@ struct LowerExpression {
 }  // namespace
 
 OpPtr OpBuilder::build(const Expression& expression) const {
-    const auto& info = types_.at(&expression);
-    return std::make_unique<Op>(
+    const auto& info = types_.expressions.at(&expression);
+    auto result = std::make_unique<Op>(
         expression.location, info.type,
-        std::visit(LowerExpression{*this, info}, expression.data));
+        std::visit(LowerExpression{*this, info, expression.location},
+                   expression.data));
+    if (const auto conversion = types_.conversions.find(&expression);
+        conversion != types_.conversions.end())
+        result = convert(std::move(result), conversion->second);
+    return result;
 }
 
 }  // namespace fetor::detail

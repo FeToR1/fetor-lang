@@ -136,7 +136,27 @@ struct BitNot64 {
     FrameSlot target;
     Operand value;
 };
-enum class InputFormat { Signed, Unsigned, Byte, Boolean, Character, Text };
+enum class IntegerFormat { Byte, Signed32, Unsigned32 };
+struct ConvertInteger {
+    static constexpr std::uint32_t encodedSize = 10;
+    FrameSlot target;
+    IntegerFormat format;
+    Operand value;
+};
+struct CheckShift32 {
+    static constexpr std::uint32_t encodedSize = 6;
+    Operand count;
+};
+enum class InputFormat {
+    Signed,
+    Unsigned,
+    Signed32,
+    Unsigned32,
+    Byte,
+    Boolean,
+    Character,
+    Text
+};
 struct ReadLine {
     static constexpr std::uint32_t encodedSize = 1;
 };
@@ -174,8 +194,9 @@ struct Halt {
 using Instruction =
     std::variant<Initialize, SetFP, Arithmetic64, Compare64, Jump,
                  JumpIfNonzero, Call, Enter, Return, GetRV64, Push64, Drop,
-                 SetRV64, Move64, Negate64, BitNot64, ReadLine, ParseInput,
-                 Output, AllocateArray, ArrayAddress, ArrayLength, Halt>;
+                 SetRV64, Move64, Negate64, BitNot64, ConvertInteger,
+                 CheckShift32, ReadLine, ParseInput, Output, AllocateArray,
+                 ArrayAddress, ArrayLength, Halt>;
 
 struct CodeFragment {
     std::string name;

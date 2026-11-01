@@ -296,6 +296,20 @@ class Generator {
         return compute<vm::ParseInput>(operation.location,
                                        backend::inputFormat(operation.type));
     }
+    vm::Operand normalize(vm::Operand value, const Type& type,
+                          SourceLocation location) {
+        if (!type.isIntegerScalar() || type.integerBits() == 64) return value;
+        return compute<vm::ConvertInteger>(
+            location, backend::integerFormat(type), std::move(value));
+    }
+    vm::Operand lower(const ConvertOp& conversion, const Op& operation) {
+        auto value = lower(*conversion.value);
+        const auto& from = conversion.value->type;
+        if (from.integerBits() < operation.type.integerBits() &&
+            !from.isSignedInteger())
+            return value;
+        return normalize(std::move(value), operation.type, operation.location);
+    }
     vm::Operand lower(const ArrayOp& array, const Op& operation) {
         for (const auto& dimension : array.dimensions) {
             auto value = lower(*dimension);
@@ -360,12 +374,16 @@ class Generator {
                 operation.location, vm::Comparison::Equal, std::move(value),
                 constant(0u, operation.location));
         if (unary.operation == UnaryOperator::BitNot)
-            return compute<vm::BitNot64>(operation.location, std::move(value));
+            return normalize(
+                compute<vm::BitNot64>(operation.location, std::move(value)),
+                operation.type, operation.location);
         if (unary.operation != UnaryOperator::Negative)
             fail(operation.location,
                  "Unsupported unary operator in this code "
                  "generation stage");
-        return compute<vm::Negate64>(operation.location, std::move(value));
+        return normalize(
+            compute<vm::Negate64>(operation.location, std::move(value)),
+            operation.type, operation.location);
     }
     vm::Operand lower(const ChainOp& chain, const Op& operation) {
         if (chain.operation == BinaryOperator::And ||
@@ -382,10 +400,15 @@ class Generator {
                     std::move(value), std::move(right));
                 type = Type{TypeKind::Bool};
             } else {
+                if ((chain.operation == BinaryOperator::ShiftLeft ||
+                     chain.operation == BinaryOperator::ShiftRight) &&
+                    type.integerBits() == 32)
+                    emit(vm::CheckShift32{right}, operation.location);
                 value = compute<vm::Arithmetic64>(
                     operation.location,
                     backend::arithmetic(chain.operation, type),
                     std::move(value), std::move(right));
+                value = normalize(std::move(value), type, operation.location);
             }
         });
         return value;

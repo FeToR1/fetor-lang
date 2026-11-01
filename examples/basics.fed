@@ -43,6 +43,19 @@ function scalarDemo() as int
     a + b
 end function
 
+function integerDemo() as int
+    dim b as byte
+    b = 250;
+    print(b + b);                  # 500: byte promotes to int
+    print(2147483647 + 1);          # -2147483648: int wraps at 32 bits
+    print(2147483647 + 1L);         # 2147483648: addition uses long
+    print(-1 < 1U);                # false: comparison uses uint
+    dim u as uint
+    u = -1;
+    print(u);                      # 4294967295
+    0
+end function
+
 function scopeDemo(flag as bool) as int
     dim value as int
     value = 1;

@@ -86,7 +86,10 @@ architecture Fetor {
             wordCopy = { 00000001 },
             pointerCopy = { 00000110 },
             negation = { 00001110 },
-            complement = { 00110010 }
+            complement = { 00110010 },
+            byteCast = { 01001011 },
+            signed32Cast = { 01001100 },
+            unsigned32Cast = { 01001101 }
         };
         encode destinationOperation sequence = alternatives {
             resultStore = { 00100101 },
@@ -95,7 +98,9 @@ architecture Fetor {
             byteInput = { 01000010 },
             booleanInput = { 01000011 },
             characterInput = { 01000100 },
-            textInput = { 01000101 }
+            textInput = { 01000101 },
+            signed32Input = { 01001111 },
+            unsigned32Input = { 01010000 }
         };
         encode arrayOperation sequence = alternatives {
             elementAddress = { 01001001 },
@@ -110,7 +115,8 @@ architecture Fetor {
             characterOutput = { 00001100 },
             textOutput = { 00001101 },
             nonzeroJump = { 00100001, off32 as target },
-            pushValue = { 00100110 }
+            pushValue = { 00100110 },
+            shift32Check = { 01001110 }
         };
         /* PDSL has no trap statement. The guarded invalid byte read raises
            the engine's memory exception before an out-of-bounds access.
@@ -288,6 +294,11 @@ architecture Fetor {
                 else rhsValue = Data:8[rhsAddress];
                 when negation then rhsValue = 0 - rhsValue;
                 when complement then rhsValue = rhsValue ^ 0xffffffffffffffff;
+                when byteCast then rhsValue = rhsValue & 0xff;
+                when signed32Cast or unsigned32Cast then rhsValue = rhsValue & 0xffffffff;
+                when signed32Cast then {
+                    if rhsValue >= 0x80000000 then rhsValue = rhsValue | 0xffffffff00000000;
+                }
                 Data:8[dstAddress] = rhsValue;
             }
             pc = pc + 10;
@@ -313,6 +324,9 @@ architecture Fetor {
             when rhsConstant then rhsValue = Constants:8[rhsAddress];
             else rhsValue = Data:8[rhsAddress];
             when resultValue then rv = rhsValue;
+            when shift32Check then {
+                if rhsValue >= 32 then { let invalid = Data[0x10000]; }
+            }
             when byteOutput then IO = rhsValue & 0xff;
             when signedOutput or unsignedOutput then {
                 let magnitude = rhsValue;
@@ -425,7 +439,7 @@ architecture Fetor {
             }
             if address < 0 || address > 0xfff8 then { let invalid = Data[0x10000]; }
             let result = rv;
-            when signedInput or unsignedInput or byteInput or booleanInput or characterInput or textInput then {
+            when signedInput or unsignedInput or signed32Input or unsigned32Input or byteInput or booleanInput or characterInput or textInput then {
                 let tagged = rv >> 32;
                 let buffer = tagged & 0x7fffffff;
                 let length = rv & 0xffffffff;
@@ -435,14 +449,14 @@ architecture Fetor {
                 if length != 0 then {
                     if Data[buffer + length - 1] == 13 then length = length - 1;
                 }
-                when signedInput or unsignedInput or byteInput or booleanInput then {
+                when signedInput or unsignedInput or signed32Input or unsigned32Input or byteInput or booleanInput then {
                     while length != 0 && (Data[buffer] == 32 || Data[buffer] == 9) do {
                         buffer = buffer + 1;
                         length = length - 1;
                     }
                     while length != 0 && (Data[buffer + length - 1] == 32 || Data[buffer + length - 1] == 9) do length = length - 1;
                 }
-                when signedInput or unsignedInput or byteInput then {
+                when signedInput or unsignedInput or signed32Input or unsigned32Input or byteInput then {
                     let index = 0;
                     let negative = 0;
                     if length != 0 then {
@@ -453,13 +467,18 @@ architecture Fetor {
                     }
                     if index == length then { let invalid = Data[0x10000]; }
                     let limit = 0xffffffffffffffff;
-                    when signedInput then {
+                    when signedInput or signed32Input then {
                         limit = 0x7fffffffffffffff;
                         if negative then limit = 0x8000000000000000;
+                        when signed32Input then {
+                            limit = 0x7fffffff;
+                            if negative then limit = 0x80000000;
+                        }
                     } else {
                         if negative then { let invalid = Data[0x10000]; }
                     }
                     when byteInput then limit = 255;
+                    when unsigned32Input then limit = 0xffffffff;
                     result = 0;
                     while index < length do {
                         let digit = Data[buffer + index];
@@ -548,6 +567,10 @@ architecture Fetor {
                 ilen = ilen + 1;
             }
         };
+        /* Arrays: rank[32], total elements[32], dimensions[rank * 32],
+           then zero-initialized 64-bit cells. References are 32-bit Data
+           addresses stored in the low half of a VM word. Sizes/indices are
+           pushed left to right and removed by the caller. */
         instruction allocateArray = { 01001000, sequence dstOperand,
                                       off32 as rank, 00000 } {
             let address = dst;
@@ -848,6 +871,9 @@ architecture Fetor {
         mnemonic mov32 for copy (...) pair when pointerCopy;
         mnemonic neg64 for copy (...) pair when negation;
         mnemonic not64 for copy (...) pair when complement;
+        mnemonic castu8 for copy (...) pair when byteCast;
+        mnemonic casti32 for copy (...) pair when signed32Cast;
+        mnemonic castu32 for copy (...) pair when unsigned32Cast;
         mnemonic out8 for source64 (...) source when byteOutput;
         mnemonic setrv64 for source64 (...) source when resultValue;
         mnemonic outi64 for source64 (...) source when signedOutput;
@@ -855,6 +881,7 @@ architecture Fetor {
         mnemonic outbool for source64 (...) source when booleanOutput;
         mnemonic outchar for source64 (...) source when characterOutput;
         mnemonic outtext for source64 (...) source when textOutput;
+        mnemonic checkshift32 for source64 (...) source when shift32Check;
         mnemonic jnz for source64 (...) conditionalTarget when nonzeroJump;
         mnemonic jmp for jump (target) "{1}";
         mnemonic call (target) "{1}";
@@ -863,6 +890,8 @@ architecture Fetor {
         mnemonic getrv64 for destination64 (...) destination when resultStore;
         mnemonic parsei64 for destination64 (...) destination when signedInput;
         mnemonic parseu64 for destination64 (...) destination when unsignedInput;
+        mnemonic parsei32 for destination64 (...) destination when signed32Input;
+        mnemonic parseu32 for destination64 (...) destination when unsigned32Input;
         mnemonic parsebyte for destination64 (...) destination when byteInput;
         mnemonic parsebool for destination64 (...) destination when booleanInput;
         mnemonic parsechar for destination64 (...) destination when characterInput;

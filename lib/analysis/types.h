@@ -26,11 +26,13 @@ struct ExpressionInfo {
 };
 
 using ExpressionTypes = std::unordered_map<const Expression*, ExpressionInfo>;
+using IntegerConversions = std::unordered_map<const Expression*, Type>;
 using DeclarationBindings =
     std::unordered_map<const Declaration*, std::vector<LocalId>>;
 
 struct TypeInfo {
     ExpressionTypes expressions;
+    IntegerConversions conversions;
     DeclarationBindings declarations;
     std::unordered_map<const Function*, std::vector<LocalId>> parameterIds;
     std::unordered_set<const Function*> invalidFunctions;

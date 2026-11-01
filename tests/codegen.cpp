@@ -78,10 +78,11 @@ void checkListing() {
                 "    call main_entry\n"
                 "    hlt\n"
                 "main_entry:\n"
-                "    enter 8\n"
+                "    enter 16\n"
                 "main_b0:\n"
                 "    add64 [FP+0], (const_0), (const_1)\n"
-                "    setrv64 [FP+0]\n"
+                "    casti32 [FP+8], [FP+0]\n"
+                "    setrv64 [FP+8]\n"
                 "    ret\n"
                 "\n[section name=literals, bank=Constants, start=0]\n"
                 "const_0: dq 0x14\n"
@@ -92,7 +93,7 @@ void checkListing() {
     std::uint32_t size = 0;
     for (const auto& instruction : instructions(image))
         size += fetor::vm::instructionSize(instruction);
-    require(size == 34 && instruction<fetor::vm::Enter>(image).bytes == 8,
+    require(size == 44 && instruction<fetor::vm::Enter>(image).bytes == 16,
             "Instruction sizes and temporary storage must match the VM");
     std::ostringstream formatted;
     formatted << std::hex << std::showbase << std::showpos;
@@ -137,13 +138,13 @@ void checkGrouping() {
     const auto nested = expression("1 + (2 + 3)");
     const auto flatLast = instruction<fetor::vm::Arithmetic64>(flat, 1);
     const auto nestedLast = instruction<fetor::vm::Arithmetic64>(nested, 1);
-    require(std::get<fetor::vm::FrameSlot>(flatLast.left).offset == 0 &&
+    require(std::get<fetor::vm::FrameSlot>(flatLast.left).offset == 8 &&
                 std::get<fetor::vm::ConstantRef>(flatLast.right).name ==
                     "const_2" &&
                 std::get<fetor::vm::ConstantRef>(nestedLast.left).name ==
                     "const_0" &&
-                std::get<fetor::vm::FrameSlot>(nestedLast.right).offset == 0 &&
-                flatLast.target.offset == 8 && nestedLast.target.offset == 8,
+                std::get<fetor::vm::FrameSlot>(nestedLast.right).offset == 8 &&
+                flatLast.target.offset == 16 && nestedLast.target.offset == 16,
             "Lowering must preserve grouping and use distinct temporary slots");
 }
 
@@ -152,7 +153,7 @@ void checkConstants() {
     require(repeated.constants.size() == 1 &&
                 std::get<std::uint64_t>(repeated.constants[0].value) == 42,
             "Equivalent constants must share a pool entry");
-    const auto literal = expression("0XFFFFFFFFFFFFFFFF");
+    const auto literal = expression("print(0XFFFFFFFFFFFFFFFF); 0");
     require(std::get<std::uint64_t>(literal.constants.at(0).value) ==
                     std::numeric_limits<std::uint64_t>::max() &&
                 instruction<fetor::vm::Enter>(literal).bytes == 0,
@@ -161,21 +162,12 @@ void checkConstants() {
     const auto result = instruction<fetor::vm::SetRV64>(literal);
     require(std::holds_alternative<fetor::vm::ConstantRef>(result.value),
             "A literal result can be loaded directly into RV");
-    const auto decimal = expression("18446744073709551615");
+    const auto decimal = expression("print(18446744073709551615U); 0");
     std::ostringstream output;
     fetor::vm::writeAssembly(decimal, output);
     require(output.str().find("dq 0xffffffffffffffff") != std::string::npos,
             "The server assembler requires hexadecimal for the full unsigned "
             "word range");
-    auto overflow = compile(
-        "function main() as int\n    18446744073709551616\nend function");
-    const auto& errors = std::get<std::vector<fetor::AnalysisError>>(overflow);
-    require(errors.size() == 1 && errors[0].sourceName == "codegen.fed" &&
-                errors[0].location.line == 2 &&
-                errors[0].location.column == 4 &&
-                errors[0].message.find("64-bit VM value") != std::string::npos,
-            "An unrepresentable VM constant must identify the literal, without "
-            "a partial image");
 }
 
 void checkStageBoundary() {
@@ -250,19 +242,12 @@ void checkPrint() {
 }
 
 void checkIntegerPrintFormats() {
-    // Source literal suffixes/conversions are not implemented yet. Exercise the
-    // backend's typed input directly for all integer kinds.
     for (const auto kind :
          {fetor::TypeKind::Byte, fetor::TypeKind::Int, fetor::TypeKind::UInt,
           fetor::TypeKind::Long, fetor::TypeKind::ULong}) {
-        auto analysis =
-            analyze("function main() as int print(42); 0 end function");
-        auto& graph = analysis.functions.at(0);
-        auto& execution =
-            std::get<fetor::Execute>(graph.blocks.at(graph.entry).terminator);
-        std::get<fetor::PrintValue>(execution.statement).value->type =
-            fetor::Type{kind};
-        auto result = fetor::generate(analysis);
+        auto result = compile(std::string("function main() as int dim x as ") +
+                              fetor::spelling(kind) +
+                              " x = 42; print(x); 0 end function");
         require(std::holds_alternative<fetor::vm::ProgramImage>(result),
                 "Integer print generation failed");
         const auto& image = std::get<fetor::vm::ProgramImage>(result);
@@ -406,12 +391,14 @@ void checkInputAndArithmetic() {
         const auto read = instruction<fetor::vm::ParseInput>(image);
         instruction<fetor::vm::ReadLine>(image);
         const auto expected =
-            type == "int" || type == "long" ? fetor::vm::InputFormat::Signed
-            : type == "byte"                ? fetor::vm::InputFormat::Byte
-            : type == "bool"                ? fetor::vm::InputFormat::Boolean
-            : type == "char"                ? fetor::vm::InputFormat::Character
-            : type == "string"              ? fetor::vm::InputFormat::Text
-                                            : fetor::vm::InputFormat::Unsigned;
+            type == "int"      ? fetor::vm::InputFormat::Signed32
+            : type == "uint"   ? fetor::vm::InputFormat::Unsigned32
+            : type == "long"   ? fetor::vm::InputFormat::Signed
+            : type == "byte"   ? fetor::vm::InputFormat::Byte
+            : type == "bool"   ? fetor::vm::InputFormat::Boolean
+            : type == "char"   ? fetor::vm::InputFormat::Character
+            : type == "string" ? fetor::vm::InputFormat::Text
+                               : fetor::vm::InputFormat::Unsigned;
         require(
             read.format == expected && fetor::vm::instructionSize(read) == 6,
             "Input must use the inferred type and the VM operand encoding");
@@ -427,9 +414,9 @@ void checkInputAndArithmetic() {
             "Inferred arithmetic and text equality must compile");
     const auto& image = std::get<fetor::vm::ProgramImage>(result);
     require(instruction<fetor::vm::ParseInput>(image).format ==
-                    fetor::vm::InputFormat::Signed &&
+                    fetor::vm::InputFormat::Signed32 &&
                 instruction<fetor::vm::ParseInput>(image, 1).format ==
-                    fetor::vm::InputFormat::Signed &&
+                    fetor::vm::InputFormat::Signed32 &&
                 instruction<fetor::vm::Compare64>(image).comparison ==
                     fetor::vm::Comparison::TextEqual &&
                 instruction<fetor::vm::Compare64>(image, 1).comparison ==
@@ -448,16 +435,18 @@ void checkInputAndArithmetic() {
 }
 
 void checkCodeLimit() {
-    // Bootstrap (7), enter (5), 4367 additions (15), result (6), ret (1).
+    // Bootstrap (7), enter (5), additions + normalization (25), result (6), ret
+    // (1).
+    constexpr auto additions = (fetor::vm::codeCapacity - 19) / 25;
     std::string chain = "1";
-    for (int i = 0; i < 4367; ++i) chain += "+1";
+    for (unsigned i = 0; i < additions; ++i) chain += "+1";
     const auto image = expression(chain);
     require(image.constants.size() == 1 &&
-                instruction<fetor::vm::Enter>(image).bytes == 4367 * 8,
+                instruction<fetor::vm::Enter>(image).bytes == additions * 16,
             "The last fitting expression must retain its complete frame");
     rejects("function main() as int " + chain + "+1 end function", "Code bank");
-    std::string boundary = "x";
-    for (int i = 0; i < 4365; ++i) boundary += "+1";
+    std::string boundary = "1";
+    for (unsigned i = 0; i < additions - 1; ++i) boundary += "+1";
     // Exactly 65536 bytes would put the final ret at 0xffff, where the server
     // cannot decode it. Reserving the last byte must reject this image.
     rejects(
@@ -466,6 +455,30 @@ void checkCodeLimit() {
         "0; " +
             boundary + " end function",
         "Code bank");
+}
+
+void checkIntegerLowering() {
+    using namespace fetor::vm;
+    const auto mixed = expression("print(-1 < 1U); 0");
+    require(
+        instruction<Compare64>(mixed).comparison == Comparison::UnsignedLess &&
+            instruction<ConvertInteger>(mixed, 1).format ==
+                IntegerFormat::Unsigned32,
+        "Mixed signed/unsigned comparison must convert before comparing");
+    const auto shift = expression("1 << 31");
+    instruction<CheckShift32>(shift);
+    require(
+        instruction<ConvertInteger>(shift).format == IntegerFormat::Signed32,
+        "Int shifts need a 32-bit count check and result normalization");
+    const auto wide = instructions(expression("print(1L << 32); 0"));
+    require(std::none_of(wide.begin(), wide.end(),
+                         [](const auto& node) {
+                             return std::holds_alternative<CheckShift32>(node);
+                         }),
+            "Long shifts must retain their 64-bit count range");
+    const auto narrow = expression("dim b as byte b = 300; b");
+    require(instruction<ConvertInteger>(narrow).format == IntegerFormat::Byte,
+            "Assignment must narrow the value before storing it");
 }
 
 void checkArrays() {
@@ -505,6 +518,7 @@ int main() {
         checkBlockOrder();
         checkCalls();
         checkInputAndArithmetic();
+        checkIntegerLowering();
         checkArrays();
         checkCodeLimit();
     } catch (const std::exception& error) {

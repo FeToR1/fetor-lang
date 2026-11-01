@@ -184,6 +184,9 @@ class InitializationChecker {
     }
     Flow evaluate(const LiteralOp&, State state) { return {state, state}; }
     Flow evaluate(const InputOp&, State state) { return {state, state}; }
+    Flow evaluate(const ConvertOp& conversion, State state) {
+        return evaluate(*conversion.value, std::move(state));
+    }
     Flow evaluate(const ArrayOp& array, State state) {
         return evaluateOperands(array, std::move(state));
     }

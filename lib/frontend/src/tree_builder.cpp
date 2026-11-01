@@ -4,6 +4,9 @@
 #include <stdexcept>
 #include <utility>
 
+#include "fetor/integer.h"
+#include "fetor/parse.h"
+
 namespace fetor::detail {
 namespace {
 using Parser = FETORParser;
@@ -93,10 +96,16 @@ TypeKind typeKindOf(const antlr4::Token* token) {
         case Parser::BYTE:
             return TypeKind::Byte;
         case Parser::INT:
+            return TypeKind::Int;
         case Parser::DEC_LIT:
         case Parser::HEX_LIT:
         case Parser::BITS_LIT:
-            return TypeKind::Int;
+            try {
+                return parseInteger(token->getText()).type;
+            } catch (const std::invalid_argument& error) {
+                const auto location = locationOf(token);
+                throw ParseError{location.line, location.column, error.what()};
+            }
         case Parser::UINT:
             return TypeKind::UInt;
         case Parser::LONG:

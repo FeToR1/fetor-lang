@@ -33,10 +33,9 @@ void compact(FunctionCFG& graph) {
 class CFGBuilder : public Visitor {
    public:
     CFGBuilder(const Function& function, const std::string& sourceName,
-               const detail::ExpressionTypes& types,
-               const detail::DeclarationBindings& declarations,
+               const detail::TypeInfo& types,
                std::vector<AnalysisError>& errors)
-        : errors_(errors), ops_(types), declarations_(declarations) {
+        : errors_(errors), ops_(types), declarations_(types.declarations) {
         graph_.sourceName = sourceName;
         graph_.function = &function;
     }
@@ -153,8 +152,7 @@ AnalysisResult analyze(std::vector<SourceFile> files) {
             if (!function->body) continue;
             if (types.invalidFunctions.count(function.get())) continue;
             const auto errorsBefore = result.errors.size();
-            CFGBuilder builder(*function, file.name, types.expressions,
-                               types.declarations, result.errors);
+            CFGBuilder builder(*function, file.name, types, result.errors);
             auto graph = builder.build();
             if (result.errors.size() != errorsBefore) continue;
             graph.parameterIds = types.parameterIds.at(function.get());

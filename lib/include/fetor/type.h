@@ -74,6 +74,15 @@ class Type {
                 *builtin == TypeKind::UInt || *builtin == TypeKind::Long ||
                 *builtin == TypeKind::ULong);
     }
+    unsigned integerBits() const {
+        if (isScalar(TypeKind::Byte)) return 8;
+        if (isScalar(TypeKind::Int) || isScalar(TypeKind::UInt)) return 32;
+        if (isScalar(TypeKind::Long) || isScalar(TypeKind::ULong)) return 64;
+        return 0;
+    }
+    bool isSignedInteger() const {
+        return isScalar(TypeKind::Int) || isScalar(TypeKind::Long);
+    }
     // Only for array types: the outermost rank and the type after indexing it.
     std::size_t outerRank() const { return arrayRanks.back(); }
     Type elementType() const {
@@ -96,5 +105,16 @@ class Type {
    private:
     std::variant<TypeKind, std::string> base_ = TypeKind::Undefined;
 };
+
+inline Type promotedInteger(const Type& type) {
+    return type.isScalar(TypeKind::Byte) ? Type{TypeKind::Int} : type;
+}
+
+// Usual arithmetic conversions for our fixed 32/64-bit integer types.
+inline Type commonInteger(const Type& left, const Type& right) {
+    for (const auto kind : {TypeKind::ULong, TypeKind::Long, TypeKind::UInt})
+        if (left.isScalar(kind) || right.isScalar(kind)) return Type{kind};
+    return Type{TypeKind::Int};
+}
 
 }  // namespace fetor

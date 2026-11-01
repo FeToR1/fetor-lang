@@ -39,7 +39,13 @@ ParseResult parse(const std::string& source) {
 
     ParseResult result;
     result.errors = std::move(listener.errors);
-    if (result.errors.empty()) result.tree = detail::buildTree(parsed);
+    if (result.errors.empty()) {
+        try {
+            result.tree = detail::buildTree(parsed);
+        } catch (const ParseError& error) {
+            result.errors.push_back(error);
+        }
+    }
     return result;
 }
 
