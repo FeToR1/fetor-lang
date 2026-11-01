@@ -4,32 +4,36 @@ end function
 
 
 function repl() as int
-    dim state, num as int
+    dim state, num, result as int
     dim op as string
 
     state = 0;
     while true
         print("< ", false);
         op = input();
+        if op == "exit" then
+            break
+        end if
         print("< ", false);
         num = input();
-        if op == "-" then
-            state = state - num;
-        elif op == "+" then
-            state = state + num;
-        elif op == "*" then
-            state = state * num;
-        elif op == "/" then
-            state = state / num;
-        elif op == "exit" then
-            break
-        elif op == "fib" then
-            state = fib(num);
+        if op == "fib" then
+            result = fib(num);
         elif op == "fib2" then
-            state = fibOnArrays(num);
+            result = fibOnArrays(num);
+        else
+            if op == "-" then
+                state = state - num;
+            elif op == "+" then
+                state = state + num;
+            elif op == "*" then
+                state = state * num;
+            elif op == "/" then
+                state = state / num;
+            end if
+            result = state;
         end if
         print("> ", false);
-        print(state);
+        print(result);
     wend
     0
 end function
