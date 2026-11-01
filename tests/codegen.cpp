@@ -50,12 +50,12 @@ void checkListing() {
                 "[section name=program, bank=Code, start=0]\n"
                 "main_b0:\n"
                 "    setfp 0\n"
-                "    add64 [FP+0], (constant_0), (constant_1)\n"
+                "    add64 [FP+0], (const_0), (const_1)\n"
                 "    setrv64 [FP+0]\n"
                 "    hlt\n"
                 "\n[section name=literals, bank=Constants, start=0]\n"
-                "constant_0: dq 0x14\n"
-                "constant_1: dq 0x16\n"
+                "const_0: dq 0x14\n"
+                "const_1: dq 0x16\n"
                 "\n[section name=variables, bank=Data, start=0]\n"
                 "frame: resb 8\n",
             "Unexpected assembly for 20 + 22");
@@ -111,9 +111,9 @@ void checkGrouping() {
         std::get<fetor::vm::Add64>(nested.code.at(0).instructions.at(2));
     require(std::get<fetor::vm::FrameSlot>(flatLast.left).offset == 0 &&
                 std::get<fetor::vm::ConstantRef>(flatLast.right).name ==
-                    "constant_2" &&
+                    "const_2" &&
                 std::get<fetor::vm::ConstantRef>(nestedLast.left).name ==
-                    "constant_0" &&
+                    "const_0" &&
                 std::get<fetor::vm::FrameSlot>(nestedLast.right).offset == 0 &&
                 flatLast.target.offset == 8 && nestedLast.target.offset == 8,
             "Lowering must preserve grouping and use distinct temporary slots");

@@ -92,7 +92,7 @@ class Generator {
         const auto* text = std::get_if<std::string>(&value);
         reserve(constantBytes_, 8 + (text ? text->size() : 0), location,
                 "Constants");
-        vm::ConstantRef reference{"constant_" +
+        vm::ConstantRef reference{"const_" +
                                   std::to_string(image_.constants.size())};
         image_.constants.push_back({reference.name, value});
         constants_.emplace(std::move(value), reference);
