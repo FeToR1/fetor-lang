@@ -10,13 +10,15 @@ JAVA ?= java
 CURL ?= curl
 CMAKE ?= cmake
 
-.PHONY: all build gen
+.PHONY: all build configure gen
 
 all: build
 
-build: gen
-	"$(CMAKE)" -S . -B "$(BUILD_DIR)" -DCMAKE_BUILD_TYPE="$(BUILD_CONFIG)" $(CMAKE_ARGS)
+build: configure
 	"$(CMAKE)" --build "$(BUILD_DIR)" --config "$(BUILD_CONFIG)" --parallel
+
+configure: gen
+	"$(CMAKE)" -S . -B "$(BUILD_DIR)" -DCMAKE_BUILD_TYPE="$(BUILD_CONFIG)" $(CMAKE_ARGS)
 
 gen: $(ANTLR_JAR)
 	"$(JAVA)" -jar "$(ANTLR_JAR)" -Dlanguage=Cpp -no-listener -Xexact-output-dir -o "$(GEN_DIR)" "$(GRAMMAR)"
