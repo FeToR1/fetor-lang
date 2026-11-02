@@ -11,13 +11,15 @@
 #include "fetor/cfg.h"
 #include "fetor/codegen.h"
 #include "fetor/dot.h"
+#include "fetor/ir.h"
 #include "fetor/parse.h"
 
 namespace {
 namespace fs = std::filesystem;
 
 constexpr const char* usage =
-    "Usage: fetor [--ast | --asm file] [--cfg] [-o directory] <input.fed>...\n";
+    "Usage: fetor [--ast | --asm file] [--cfg] [-o directory] "
+    "<input.fed>...\n";
 
 struct Options {
     std::vector<fs::path> inputs;
@@ -221,11 +223,11 @@ int main(int argc, char* argv[]) {
         bool success = input.success && analysis.errors.empty();
         if (!options.assemblyFile.empty() && success) {
             const auto generated = fetor::generate(analysis);
-            if (const auto* image =
-                    std::get_if<fetor::vm::ProgramImage>(&generated)) {
+            if (const auto* program =
+                    std::get_if<fetor::vm::Program>(&generated)) {
                 writeOutput(options.assemblyFile, outputs,
                             [&](std::ostream& output) {
-                                fetor::vm::writeAssembly(*image, output);
+                                fetor::vm::writeAssembly(*program, output);
                             });
             } else {
                 printErrors(

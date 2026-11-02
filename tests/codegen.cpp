@@ -11,6 +11,7 @@
 #include <string>
 #include <utility>
 
+#include "fetor/ir.h"
 #include "fetor/parse.h"
 
 namespace {
@@ -31,29 +32,29 @@ fetor::GenerationResult compile(const std::string& source) {
     return fetor::generate(analyze(source));
 }
 
-std::vector<fetor::vm::Instruction> instructions(
-    const fetor::vm::ProgramImage& image) {
-    std::vector<fetor::vm::Instruction> result;
+std::vector<fetor::vm::InstructionData> instructions(
+    const fetor::vm::Program& image) {
+    std::vector<fetor::vm::InstructionData> result;
     for (const auto& fragment : image.code)
-        result.insert(result.end(), fragment.instructions.begin(),
-                      fragment.instructions.end());
+        for (const auto& instruction : fragment.instructions)
+            result.push_back(instruction.data);
     return result;
 }
 
-fetor::vm::ProgramImage expression(const std::string& expression) {
+fetor::vm::Program expression(const std::string& expression) {
     auto result =
         compile("function main() as int " + expression + " end function");
-    require(std::holds_alternative<fetor::vm::ProgramImage>(result),
+    require(std::holds_alternative<fetor::vm::Program>(result),
             "Rejected supported expression: " + expression.substr(0, 80));
-    return std::get<fetor::vm::ProgramImage>(std::move(result));
+    return std::get<fetor::vm::Program>(std::move(result));
 }
 
 template <typename Instruction>
-Instruction instruction(const fetor::vm::ProgramImage& image,
+Instruction instruction(const fetor::vm::Program& image,
                         std::size_t index = 0) {
     for (const auto& fragment : image.code)
         for (const auto& value : fragment.instructions)
-            if (const auto* result = std::get_if<Instruction>(&value))
+            if (const auto* result = std::get_if<Instruction>(&value.data))
                 if (index-- == 0) return *result;
     throw std::runtime_error("Missing generated instruction");
 }
@@ -79,6 +80,7 @@ void checkListing() {
                 "    hlt\n"
                 "main_entry:\n"
                 "    enter 16\n"
+                "    jmp main_b0\n"
                 "main_b0:\n"
                 "    add64 [FP+0], (const_0), (const_1)\n"
                 "    casti32 [FP+8], [FP+0]\n"
@@ -93,7 +95,7 @@ void checkListing() {
     std::uint32_t size = 0;
     for (const auto& instruction : instructions(image))
         size += fetor::vm::instructionSize(instruction);
-    require(size == 44 && instruction<fetor::vm::Enter>(image).bytes == 16,
+    require(size == 49 && instruction<fetor::vm::Enter>(image).bytes == 16,
             "Instruction sizes and temporary storage must match the VM");
     std::ostringstream formatted;
     formatted << std::hex << std::showbase << std::showpos;
@@ -107,16 +109,16 @@ void checkListing() {
 void checkControlInstructions() {
     using namespace fetor::vm;
     const Operand left = FrameSlot{0}, right = ConstantRef{"limit"};
-    ProgramImage image;
+    Program image;
     image.code.push_back(
         {"check",
          {
-             Compare64{{8}, Comparison::SignedLessEqual, left, right},
-             JumpIfNonzero{FrameSlot{8}, {"body"}},
-             Jump{{"done"}},
+             {Compare64{{8}, Comparison::SignedLessEqual, left, right}, {}},
+             {JumpIfNonzero{FrameSlot{8}, {"body"}}, {}},
+             {Jump{{"done"}}, {}},
          }});
-    image.code.push_back({"body", {Jump{{"check"}}}});
-    image.code.push_back({"done", {Halt{}}});
+    image.code.push_back({"body", {{Jump{{"check"}}, {}}}});
+    image.code.push_back({"done", {{Halt{}, {}}}});
     image.constants.push_back({"limit", std::uint64_t{10}});
     image.data.push_back({"frame", 16});
     std::ostringstream output;
@@ -186,9 +188,9 @@ void checkPrint() {
         "print(true);\nprint(false);\nprint('x');\nprint('\xD0\x96');\n"
         "dim s as string\ns = \"a\\n\\t\\0\\\"\\\\\";\nprint(s);\n"
         "print(\"a\\n\\t\\0\\\"\\\\\");\nprint(\"\");\n0\nend function");
-    require(std::holds_alternative<fetor::vm::ProgramImage>(result),
+    require(std::holds_alternative<fetor::vm::Program>(result),
             "Print must accept scalar values, local variables and assignments");
-    const auto& image = std::get<fetor::vm::ProgramImage>(result);
+    const auto& image = std::get<fetor::vm::Program>(result);
     std::vector<std::string> texts;
     for (const auto& constant : image.constants)
         if (const auto* text = std::get_if<std::string>(&constant.value))
@@ -220,12 +222,12 @@ void checkPrint() {
         "function main() as int print(\"< \", false); dim x as int x = "
         "input(); "
         "print(\"> \", false); print(x); 0 end function");
-    require(std::holds_alternative<fetor::vm::ProgramImage>(prompts),
+    require(std::holds_alternative<fetor::vm::Program>(prompts),
             "Inline prompts and input must compile together");
     using F = fetor::vm::OutputFormat;
     std::vector<F> formats;
     for (const auto& value :
-         instructions(std::get<fetor::vm::ProgramImage>(prompts)))
+         instructions(std::get<fetor::vm::Program>(prompts)))
         if (const auto* output = std::get_if<fetor::vm::Output>(&value))
             formats.push_back(output->format);
     require(formats == std::vector<F>{F::Text, F::Text, F::Signed, F::Byte},
@@ -233,10 +235,10 @@ void checkPrint() {
     const auto dynamic = compile(
         "function main() as int print(42, line()); 0 end function "
         "function line() as bool true end function");
-    require(std::holds_alternative<fetor::vm::ProgramImage>(dynamic),
+    require(std::holds_alternative<fetor::vm::Program>(dynamic),
             "A computed newline argument must compile and include its callee");
     instruction<fetor::vm::JumpIfNonzero>(
-        std::get<fetor::vm::ProgramImage>(dynamic));
+        std::get<fetor::vm::Program>(dynamic));
     rejects("function main() as int print(input(), false); 0 end function",
             "Cannot infer type of input");
 }
@@ -248,9 +250,9 @@ void checkIntegerPrintFormats() {
         auto result = compile(std::string("function main() as int dim x as ") +
                               fetor::spelling(kind) +
                               " x = 42; print(x); 0 end function");
-        require(std::holds_alternative<fetor::vm::ProgramImage>(result),
+        require(std::holds_alternative<fetor::vm::Program>(result),
                 "Integer print generation failed");
-        const auto& image = std::get<fetor::vm::ProgramImage>(result);
+        const auto& image = std::get<fetor::vm::Program>(result);
         const auto print = instruction<fetor::vm::Output>(image);
         const bool isSigned =
             kind == fetor::TypeKind::Int || kind == fetor::TypeKind::Long;
@@ -279,9 +281,9 @@ void checkFlow() {
          }) {
         auto result =
             compile("function main() as int " + body + " end function");
-        require(std::holds_alternative<fetor::vm::ProgramImage>(result),
+        require(std::holds_alternative<fetor::vm::Program>(result),
                 "Rejected flow: " + body);
-        const auto& image = std::get<fetor::vm::ProgramImage>(result);
+        const auto& image = std::get<fetor::vm::Program>(result);
         std::set<std::string> labels;
         for (const auto& fragment : image.code)
             require(labels.insert(fragment.name).second,
@@ -311,9 +313,9 @@ void checkBlockOrder() {
         if (auto* execution = std::get_if<fetor::Execute>(&block.terminator))
             execution->target = reversed(execution->target);
     const auto result = fetor::generate(analysis);
-    require(std::holds_alternative<fetor::vm::ProgramImage>(result),
+    require(std::holds_alternative<fetor::vm::Program>(result),
             "Local allocation must not depend on block order");
-    const auto& image = std::get<fetor::vm::ProgramImage>(result);
+    const auto& image = std::get<fetor::vm::Program>(result);
     const auto jump = instruction<fetor::vm::Jump>(image);
     require(jump.target.name == "main_b" + std::to_string(graph.entry),
             "Prologue must jump to the actual CFG entry");
@@ -324,9 +326,9 @@ void checkCalls() {
         "function main() as int print(sum(20, 22)); sum(1, 2) end function "
         "function sum(a as int, b as int) as int a + b end function "
         "function unused(data as int()) as int data(0) end function");
-    require(std::holds_alternative<fetor::vm::ProgramImage>(result),
+    require(std::holds_alternative<fetor::vm::Program>(result),
             "Scalar calls must compile");
-    const auto& image = std::get<fetor::vm::ProgramImage>(result);
+    const auto& image = std::get<fetor::vm::Program>(result);
     std::size_t calls = 0, results = 0, pushes = 0, drops = 0, halts = 0;
     bool firstParameter = false, secondParameter = false;
     for (const auto& fragment : image.code)
@@ -357,16 +359,15 @@ void checkCalls() {
         "function main() as int helper() + 42 end function function helper() "
         "as int 42 end function");
     require(
-        std::holds_alternative<fetor::vm::ProgramImage>(sharedResult) &&
-            std::get<fetor::vm::ProgramImage>(sharedResult).constants.size() ==
-                1,
+        std::holds_alternative<fetor::vm::Program>(sharedResult) &&
+            std::get<fetor::vm::Program>(sharedResult).constants.size() == 1,
         "Functions must share one constant pool");
     auto recursive = compile(
         "function main() as int fib(6) end function function fib(n as int) as "
         "int if n < 2 then n end if fib(n - 1) + fib(n - 2) end function");
-    require(std::holds_alternative<fetor::vm::ProgramImage>(recursive),
+    require(std::holds_alternative<fetor::vm::Program>(recursive),
             "Recursion must compile without duplicating definitions");
-    const auto& recursiveImage = std::get<fetor::vm::ProgramImage>(recursive);
+    const auto& recursiveImage = std::get<fetor::vm::Program>(recursive);
     require(
         std::count_if(recursiveImage.code.begin(), recursiveImage.code.end(),
                       [](const auto& fragment) {
@@ -385,9 +386,9 @@ void checkInputAndArithmetic() {
          {"bool", "byte", "int", "uint", "long", "ulong", "char", "string"}) {
         auto result = compile("function main() as int dim x as " + type +
                               " x = input(); print(x); 0 end function");
-        require(std::holds_alternative<fetor::vm::ProgramImage>(result),
+        require(std::holds_alternative<fetor::vm::Program>(result),
                 "Typed input must compile for " + type);
-        const auto& image = std::get<fetor::vm::ProgramImage>(result);
+        const auto& image = std::get<fetor::vm::Program>(result);
         const auto read = instruction<fetor::vm::ParseInput>(image);
         instruction<fetor::vm::ReadLine>(image);
         const auto expected =
@@ -410,9 +411,9 @@ void checkInputAndArithmetic() {
     auto result = compile(
         "function main() as int print((input() + input()) * 5); print(\"a\" == "
         "\"a\" == true); 0 end function");
-    require(std::holds_alternative<fetor::vm::ProgramImage>(result),
+    require(std::holds_alternative<fetor::vm::Program>(result),
             "Inferred arithmetic and text equality must compile");
-    const auto& image = std::get<fetor::vm::ProgramImage>(result);
+    const auto& image = std::get<fetor::vm::Program>(result);
     require(instruction<fetor::vm::ParseInput>(image).format ==
                     fetor::vm::InputFormat::Signed32 &&
                 instruction<fetor::vm::ParseInput>(image, 1).format ==
@@ -426,7 +427,7 @@ void checkInputAndArithmetic() {
     for (const auto expression :
          {"2 * 3", "-7 / 3", "-7 // 3", "-7 % 3", "~1", "5 & 3", "5 | 3",
           "5 ^ 3", "1 << 5", "-8 >> 2"})
-        require(std::holds_alternative<fetor::vm::ProgramImage>(
+        require(std::holds_alternative<fetor::vm::Program>(
                     compile("function main() as int " +
                             std::string(expression) + " end function")),
                 "Every integer operator must compile");
@@ -435,9 +436,9 @@ void checkInputAndArithmetic() {
 }
 
 void checkCodeLimit() {
-    // Bootstrap (7), enter (5), additions + normalization (25), result (6), ret
-    // (1).
-    constexpr auto additions = (fetor::vm::codeCapacity - 19) / 25;
+    // Bootstrap (7), enter (5), entry jump (5), additions + normalization (25),
+    // result (6), ret (1). These tests inspect unoptimized generation.
+    constexpr auto additions = (fetor::vm::codeCapacity - 24) / 25;
     std::string chain = "1";
     for (unsigned i = 0; i < additions; ++i) chain += "+1";
     const auto image = expression(chain);
@@ -450,9 +451,8 @@ void checkCodeLimit() {
     // Exactly 65536 bytes would put the final ret at 0xffff, where the server
     // cannot decode it. Reserving the last byte must reject this image.
     rejects(
-        "function main() as int print(0); -0; "
-        "dim x as int x = "
-        "0; " +
+        "function main() as int dim x as int dim y as int dim z as int "
+        "print(0, false); print(0, false); " +
             boundary + " end function",
         "Code bank");
 }
@@ -485,9 +485,9 @@ void checkArrays() {
     const auto result = compile(
         "function main() as int dim a as int(,) a = array(3, 4); "
         "a(1, 2) = 7; print(a); a(1, 2) end function");
-    require(std::holds_alternative<fetor::vm::ProgramImage>(result),
+    require(std::holds_alternative<fetor::vm::Program>(result),
             "Array allocation, reads, writes and printing must compile");
-    const auto& image = std::get<fetor::vm::ProgramImage>(result);
+    const auto& image = std::get<fetor::vm::Program>(result);
     require(instruction<fetor::vm::AllocateArray>(image).rank == 2 &&
                 instruction<fetor::vm::ArrayAddress>(image).rank == 2,
             "Array operations must retain their rank");
@@ -499,7 +499,7 @@ void checkArrays() {
     const auto returned = compile(
         "function make() as int() array(3) end function "
         "function main() as int dim a as int() a = make(); a(0) end function");
-    require(std::holds_alternative<fetor::vm::ProgramImage>(returned),
+    require(std::holds_alternative<fetor::vm::Program>(returned),
             "Arrays must pass through the existing call ABI");
 }
 

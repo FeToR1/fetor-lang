@@ -3,7 +3,7 @@
 #include <optional>
 #include <string>
 
-#include "fetor/image.h"
+#include "fetor/ir.h"
 #include "fetor/op.h"
 
 namespace fetor::backend {

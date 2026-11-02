@@ -4,15 +4,13 @@
 #include <vector>
 
 #include "fetor/cfg.h"
-#include "fetor/image.h"
+#include "fetor/ir.h"
 
 namespace fetor {
 
-using GenerationResult =
-    std::variant<vm::ProgramImage, std::vector<AnalysisError>>;
+using GenerationResult = std::variant<vm::Program, std::vector<AnalysisError>>;
 
-// Generates reachable functions with builtin scalar/array values from main().
-// Fails without returning a partial image when analysis/code generation fails.
+// Builds machine IR for reachable functions, then checks capacity. Returns no partial program on analysis/code generation errors.
 GenerationResult generate(const AnalysisResult& analysis);
 
 }  // namespace fetor

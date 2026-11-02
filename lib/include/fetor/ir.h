@@ -7,6 +7,8 @@
 #include <variant>
 #include <vector>
 
+#include "fetor/location.h"
+
 namespace fetor::vm {
 
 inline constexpr std::uint32_t bankSize = 0x10000;
@@ -20,10 +22,6 @@ inline constexpr std::uint32_t codeCapacity = bankSize - 1;
 struct FrameSlot {
     std::int32_t offset;
 };
-inline FrameSlot parameterSlot(std::size_t index, std::size_t count) {
-    return {-static_cast<std::int32_t>(frameHeaderSize +
-                                       wordSize * (count - index))};
-}
 struct ConstantRef {
     std::string name;
 };
@@ -34,12 +32,9 @@ using Destination = std::variant<FrameSlot, IndirectSlot>;
 using Operand = std::variant<FrameSlot, IndirectSlot, ConstantRef>;
 
 struct SetFP {
-    static constexpr std::uint32_t encodedSize = 5;
     std::uint32_t address;
 };
-struct Initialize {
-    static constexpr std::uint32_t encodedSize = 1;
-};
+struct Initialize {};
 enum class Arithmetic {
     Add,
     Subtract,
@@ -57,7 +52,6 @@ enum class Arithmetic {
     UnsignedShiftRight
 };
 struct Arithmetic64 {
-    static constexpr std::uint32_t encodedSize = 15;
     FrameSlot target;
     Arithmetic operation;
     Operand left, right;
@@ -77,7 +71,6 @@ enum class Comparison {
     TextNotEqual
 };
 struct Compare64 {
-    static constexpr std::uint32_t encodedSize = 15;
     FrameSlot target;
     Comparison comparison;
     Operand left, right;
@@ -86,65 +79,50 @@ struct CodeLabel {
     std::string name;
 };
 struct Jump {
-    static constexpr std::uint32_t encodedSize = 5;
     CodeLabel target;
 };
 struct JumpIfNonzero {
-    static constexpr std::uint32_t encodedSize = 10;
     Operand condition;
     CodeLabel target;
 };
 struct Call {
-    static constexpr std::uint32_t encodedSize = 5;
     CodeLabel target;
 };
 struct Enter {
-    static constexpr std::uint32_t encodedSize = 5;
     std::uint32_t bytes;
 };
-struct Return {
-    static constexpr std::uint32_t encodedSize = 1;
-};
+struct Return {};
 struct GetRV64 {
-    static constexpr std::uint32_t encodedSize = 6;
     FrameSlot target;
 };
 struct Push64 {
-    static constexpr std::uint32_t encodedSize = 6;
     Operand value;
 };
 struct Drop {
-    static constexpr std::uint32_t encodedSize = 5;
     std::uint32_t bytes;
 };
 struct SetRV64 {
-    static constexpr std::uint32_t encodedSize = 6;
     Operand value;
 };
 struct Move64 {
-    static constexpr std::uint32_t encodedSize = 10;
     Destination target;
     Operand value;
 };
 struct Negate64 {
-    static constexpr std::uint32_t encodedSize = 10;
     FrameSlot target;
     Operand value;
 };
 struct BitNot64 {
-    static constexpr std::uint32_t encodedSize = 10;
     FrameSlot target;
     Operand value;
 };
 enum class IntegerFormat { Byte, Signed32, Unsigned32 };
 struct ConvertInteger {
-    static constexpr std::uint32_t encodedSize = 10;
     FrameSlot target;
     IntegerFormat format;
     Operand value;
 };
 struct CheckShift32 {
-    static constexpr std::uint32_t encodedSize = 6;
     Operand count;
 };
 enum class InputFormat {
@@ -157,68 +135,74 @@ enum class InputFormat {
     Character,
     Text
 };
-struct ReadLine {
-    static constexpr std::uint32_t encodedSize = 1;
-};
+struct ReadLine {};
 struct ParseInput {
-    static constexpr std::uint32_t encodedSize = 6;
     FrameSlot target;
     InputFormat format;
 };
 enum class OutputFormat { Byte, Signed, Unsigned, Boolean, Character, Text };
 struct Output {
-    static constexpr std::uint32_t encodedSize = 6;
     OutputFormat format;
     Operand value;
 };
 struct AllocateArray {
-    static constexpr std::uint32_t encodedSize = 10;
     FrameSlot target;
     std::uint32_t rank;
 };
 struct ArrayAddress {
-    static constexpr std::uint32_t encodedSize = 14;
     FrameSlot target;
     Operand array;
     std::uint32_t rank;
 };
 struct ArrayLength {
-    static constexpr std::uint32_t encodedSize = 14;
     FrameSlot target;
     Operand array;
     std::uint32_t dimension;
 };
-struct Halt {
-    static constexpr std::uint32_t encodedSize = 1;
-};
-using Instruction =
+struct Halt {};
+using InstructionData =
     std::variant<Initialize, SetFP, Arithmetic64, Compare64, Jump,
                  JumpIfNonzero, Call, Enter, Return, GetRV64, Push64, Drop,
                  SetRV64, Move64, Negate64, BitNot64, ConvertInteger,
                  CheckShift32, ReadLine, ParseInput, Output, AllocateArray,
                  ArrayAddress, ArrayLength, Halt>;
 
+// Metadata travels with each instruction through optimization passes.
+struct Instruction {
+    InstructionData data;
+    SourceOrigin origin;
+};
+
+// An ordered, labeled fragment, not necessarily a basic block. Fallthrough
+// continues into the next fragment; jumps and calls refer to symbolic labels.
 struct CodeFragment {
     std::string name;
     std::vector<Instruction> instructions;
 };
 using ConstantValue = std::variant<std::uint64_t, std::string>;
-std::size_t constantSize(const ConstantValue& value);
 struct ConstantData {
     std::string name;
     ConstantValue value;  // A VM word or UTF-8 text with a slice descriptor.
+    SourceOrigin origin;
 };
 struct ReservedData {
     std::string name;
     std::uint32_t bytes;
+    SourceOrigin origin;
 };
-struct ProgramImage {
+// Target-specific IR. Contains no assembly syntax or encoded instruction sizes.
+struct Program {
     std::vector<CodeFragment> code;
     std::vector<ConstantData> constants;
     std::vector<ReservedData> data;
 };
 
+FrameSlot parameterSlot(std::size_t index, std::size_t count);
+std::size_t constantSize(const ConstantValue& value);
+std::uint32_t instructionSize(const InstructionData& instruction);
 std::uint32_t instructionSize(const Instruction& instruction);
-void writeAssembly(const ProgramImage& image, std::ostream& output);
+
+// Printing serializes IR without transforming it.
+void writeAssembly(const Program& program, std::ostream& output);
 
 }  // namespace fetor::vm

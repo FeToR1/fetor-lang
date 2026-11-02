@@ -1,10 +1,9 @@
-#include "fetor/image.h"
-
 #include <iomanip>
 #include <ostream>
 #include <sstream>
 #include <stdexcept>
 
+#include "fetor/ir.h"
 #include "fetor/utils/overloaded.h"
 
 namespace fetor::vm {
@@ -255,35 +254,20 @@ struct AssemblyWriter {
 
 }  // namespace
 
-std::size_t constantSize(const ConstantValue& value) {
-    return std::visit(Overloaded{
-                          [](std::uint64_t) { return std::size_t{wordSize}; },
-                          [](const std::string& text) {
-                              return stringDescriptorSize + text.size();
-                          },
-                      },
-                      value);
-}
-
-std::uint32_t instructionSize(const Instruction& instruction) {
-    return std::visit([](const auto& value) { return value.encodedSize; },
-                      instruction);
-}
-
-void writeAssembly(const ProgramImage& image, std::ostream& destination) {
+void writeAssembly(const Program& program, std::ostream& destination) {
     std::ostringstream output;
     output << "[section name=program, bank=Code, start=0]\n";
-    for (const auto& fragment : image.code) {
+    for (const auto& fragment : program.code) {
         output << fragment.name << ":\n";
         for (const auto& instruction : fragment.instructions) {
             output << "    ";
-            std::visit(AssemblyWriter{output}, instruction);
+            std::visit(AssemblyWriter{output}, instruction.data);
             output << '\n';
         }
     }
-    if (!image.constants.empty()) {
+    if (!program.constants.empty()) {
         output << "\n[section name=literals, bank=Constants, start=0]\n";
-        for (const auto& constant : image.constants)
+        for (const auto& constant : program.constants)
             std::visit(Overloaded{
                            [&](std::uint64_t word) {
                                output << constant.name << ": dq 0x" << std::hex
@@ -302,9 +286,9 @@ void writeAssembly(const ProgramImage& image, std::ostream& destination) {
                        },
                        constant.value);
     }
-    if (!image.data.empty()) {
+    if (!program.data.empty()) {
         output << "\n[section name=variables, bank=Data, start=0]\n";
-        for (const auto& data : image.data)
+        for (const auto& data : program.data)
             output << data.name << ": resb " << data.bytes << '\n';
     }
     destination << output.str();

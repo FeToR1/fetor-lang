@@ -1,6 +1,7 @@
 #include "fetor/codegen.h"
 
 #include <algorithm>
+#include <limits>
 #include <optional>
 #include <unordered_map>
 #include <utility>
@@ -11,12 +12,12 @@
 namespace fetor {
 namespace {
 
-class Generator {
+class Lowerer {
    public:
-    Generator(const AnalysisResult& analysis, const FunctionCFG& main)
+    Lowerer(const AnalysisResult& analysis, const FunctionCFG& main)
         : analysis_(analysis), graph_(&main), functions_{&main} {}
 
-    vm::ProgramImage build() {
+    vm::Program build() {
         const auto& function = *graph_->function;
         if (!function.parameters.empty() ||
             !function.returnType.isScalar(TypeKind::Int))
@@ -24,14 +25,14 @@ class Generator {
                  "Code generation currently requires main() as int");
         begin({"start"});
         emit(vm::Initialize{}, function.location);
-        emit(vm::Call{{"main_entry"}}, function.location);
+        emit(vm::Call{entryLabel("main")}, function.location);
         emit(vm::Halt{}, function.location);
         for (std::size_t i = 0; i < functions_.size(); ++i) {
             graph_ = functions_[i];
             buildFunction();
         }
-        image_.data.push_back({"memory", vm::bankSize});
-        return std::move(image_);
+        program_.data.push_back({"memory", vm::bankSize});
+        return std::move(program_);
     }
 
    private:
@@ -56,19 +57,17 @@ class Generator {
                 if (const auto* declaration =
                         std::get_if<LocalDeclaration>(&execution->statement))
                     allocate(*declaration);
-        begin({function.name + "_entry"});
-        const auto entry = image_.code.size() - 1;
+        begin(entryLabel(function.name));
+        const auto entry = program_.code.size() - 1;
         emit(vm::Enter{0},
              function.location);  // Patched after temporaries are known.
-        nextBlock_ = 0;
         jump(graph_->entry);
         for (BlockId id = 0; id < graph_->blocks.size(); ++id) {
-            nextBlock_ = id + 1;
             begin(label(id));
             std::visit([&](const auto& node) { lower(node); },
                        graph_->blocks[id].terminator);
         }
-        std::get<vm::Enter>(image_.code[entry].instructions[0]).bytes =
+        std::get<vm::Enter>(program_.code[entry].instructions[0].data).bytes =
             frameBytes_;
     }
 
@@ -76,15 +75,15 @@ class Generator {
     const FunctionCFG* graph_;
     std::vector<const FunctionCFG*>
         functions_;  // Reachable definitions, also the worklist.
-    vm::ProgramImage image_;
+    vm::Program program_;
     std::unordered_map<vm::ConstantValue, vm::ConstantRef> constants_;
     std::unordered_map<LocalId, vm::FrameSlot> locals_;
-    std::uint32_t codeBytes_ = 0;
-    std::uint32_t constantBytes_ = 0;
     std::uint32_t frameBytes_ = 0;
-    BlockId nextBlock_ = 0;
     std::size_t nextLabel_ = 0;
 
+    static vm::CodeLabel entryLabel(const std::string& name) {
+        return {name + "_entry"};
+    }
     vm::CodeLabel label(BlockId id) const {
         return {graph_->function->name + "_b" + std::to_string(id)};
     }
@@ -93,11 +92,10 @@ class Generator {
                 std::to_string(nextLabel_++)};
     }
     void begin(const vm::CodeLabel& label) {
-        image_.code.push_back({label.name, {}});
+        program_.code.push_back({label.name, {}});
     }
     void jump(BlockId target) {
-        if (target != nextBlock_)
-            emit(vm::Jump{label(target)}, graph_->function->location);
+        emit(vm::Jump{label(target)}, graph_->function->location);
     }
     void lower(const Execute& execution) {
         std::visit([&](const auto& statement) { lower(statement); },
@@ -124,25 +122,19 @@ class Generator {
     [[noreturn]] void fail(SourceLocation location, std::string message) const {
         throw AnalysisError{graph_->sourceName, location, std::move(message)};
     }
-    std::uint32_t reserve(std::uint32_t& used, std::size_t bytes,
-                          SourceLocation location, const char* bank,
-                          std::uint32_t capacity = vm::bankSize) {
-        if (bytes > capacity - used)
-            fail(location, std::string("Generated program exceeds the ") +
-                               bank + " bank");
-        const auto address = used;
-        used += static_cast<std::uint32_t>(bytes);
-        return address;
-    }
-    void emit(vm::Instruction instruction, SourceLocation location) {
-        reserve(codeBytes_, vm::instructionSize(instruction), location, "Code",
-                vm::codeCapacity);
-        image_.code.back().instructions.push_back(std::move(instruction));
+    void emit(vm::InstructionData instruction, SourceLocation location) {
+        program_.code.back().instructions.push_back(
+            {std::move(instruction), {graph_->sourceName, location}});
     }
     vm::FrameSlot temporary(SourceLocation location) {
-        return {static_cast<std::int32_t>(
-            reserve(frameBytes_, vm::wordSize, location, "Data",
-                    vm::bankSize - vm::frameHeaderSize))};
+        // Only representation limits belong here. Target capacity is checked
+        // after optimization, when unused slots can have been removed.
+        if (frameBytes_ >
+            std::numeric_limits<std::int32_t>::max() - vm::wordSize)
+            fail(location, "Function frame exceeds the addressable range");
+        const vm::FrameSlot slot{static_cast<std::int32_t>(frameBytes_)};
+        frameBytes_ += vm::wordSize;
+        return slot;
     }
     template <typename Instruction, typename... Operands>
     vm::Operand compute(SourceLocation location, Operands... operands) {
@@ -153,10 +145,10 @@ class Generator {
     vm::Operand constant(vm::ConstantValue value, SourceLocation location) {
         const auto existing = constants_.find(value);
         if (existing != constants_.end()) return existing->second;
-        reserve(constantBytes_, vm::constantSize(value), location, "Constants");
         vm::ConstantRef reference{"const_" +
-                                  std::to_string(image_.constants.size())};
-        image_.constants.push_back({reference.name, value});
+                                  std::to_string(program_.constants.size())};
+        program_.constants.push_back(
+            {reference.name, value, {graph_->sourceName, location}});
         constants_.emplace(std::move(value), reference);
         return reference;
     }
@@ -359,7 +351,7 @@ class Generator {
             auto value = lower(*argument);
             emit(vm::Push64{std::move(value)}, argument->location);
         }
-        emit(vm::Call{{call.function + "_entry"}}, operation.location);
+        emit(vm::Call{entryLabel(call.function)}, operation.location);
         if (!call.arguments.empty())
             emit(vm::Drop{static_cast<std::uint32_t>(vm::wordSize *
                                                      call.arguments.size())},
@@ -441,6 +433,35 @@ class Generator {
     }
 };
 
+// Capacity depends on the final IR, so check it after optimization.
+void checkLimits(const vm::Program& program) {
+    const auto reserve = [](std::uint64_t& used, std::size_t bytes,
+                            std::uint32_t capacity, const char* bank,
+                            const SourceOrigin& origin) {
+        if (bytes > capacity - used)
+            throw AnalysisError{
+                origin.sourceName, origin.location,
+                std::string("Generated program exceeds the ") + bank + " bank"};
+        used += bytes;
+    };
+    std::uint64_t codeBytes = 0, constantBytes = 0, dataBytes = 0;
+    for (const auto& fragment : program.code)
+        for (const auto& instruction : fragment.instructions) {
+            reserve(codeBytes, vm::instructionSize(instruction),
+                    vm::codeCapacity, "Code", instruction.origin);
+            if (const auto* enter = std::get_if<vm::Enter>(&instruction.data))
+                if (enter->bytes > vm::bankSize - vm::frameHeaderSize)
+                    throw AnalysisError{instruction.origin.sourceName,
+                                        instruction.origin.location,
+                                        "Function frame exceeds the Data bank"};
+        }
+    for (const auto& constant : program.constants)
+        reserve(constantBytes, vm::constantSize(constant.value), vm::bankSize,
+                "Constants", constant.origin);
+    for (const auto& data : program.data)
+        reserve(dataBytes, data.bytes, vm::bankSize, "Data", data.origin);
+}
+
 }  // namespace
 
 GenerationResult generate(const AnalysisResult& analysis) {
@@ -457,7 +478,9 @@ GenerationResult generate(const AnalysisResult& analysis) {
             {source, {}, "Entry function 'main' is required"}};
     }
     try {
-        return Generator(analysis, *main).build();
+        auto program = Lowerer(analysis, *main).build();
+        checkLimits(program);
+        return program;
     } catch (const AnalysisError& error) {
         return std::vector<AnalysisError>{error};
     }

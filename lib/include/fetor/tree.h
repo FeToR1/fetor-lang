@@ -8,16 +8,11 @@
 #include <variant>
 #include <vector>
 
+#include "fetor/location.h"
 #include "fetor/operator.h"
 #include "fetor/type.h"
 
 namespace fetor {
-
-struct SourceLocation {
-    // Lines start at 1, columns at 0; line 0 means unknown.
-    std::size_t line = 0;
-    std::size_t column = 0;
-};
 
 using LocalId = std::size_t;  // Opaque variable identity within a function.
 
