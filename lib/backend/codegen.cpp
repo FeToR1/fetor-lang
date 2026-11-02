@@ -464,7 +464,7 @@ void checkLimits(const vm::Program& program) {
 
 }  // namespace
 
-GenerationResult generate(const AnalysisResult& analysis) {
+GenerationResult generate(const AnalysisResult& analysis, bool optimizeIR) {
     if (!analysis.errors.empty()) return analysis.errors;
     const auto main =
         std::find_if(analysis.functions.begin(), analysis.functions.end(),
@@ -479,6 +479,7 @@ GenerationResult generate(const AnalysisResult& analysis) {
     }
     try {
         auto program = Lowerer(analysis, *main).build();
+        if (optimizeIR) vm::optimize(program);
         checkLimits(program);
         return program;
     } catch (const AnalysisError& error) {

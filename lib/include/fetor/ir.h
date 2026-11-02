@@ -202,7 +202,8 @@ std::size_t constantSize(const ConstantValue& value);
 std::uint32_t instructionSize(const InstructionData& instruction);
 std::uint32_t instructionSize(const Instruction& instruction);
 
-// Printing serializes IR without transforming it.
+// Passes transform IR; printing only serializes it.
+void optimize(Program& program);
 void writeAssembly(const Program& program, std::ostream& output);
 
 }  // namespace fetor::vm

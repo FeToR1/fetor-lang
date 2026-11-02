@@ -29,7 +29,7 @@ fetor::AnalysisResult analyze(const std::string& source) {
 }
 
 fetor::GenerationResult compile(const std::string& source) {
-    return fetor::generate(analyze(source));
+    return fetor::generate(analyze(source), false);
 }
 
 std::vector<fetor::vm::InstructionData> instructions(
@@ -133,6 +133,38 @@ void checkControlInstructions() {
                 instructionSize(image.code[0].instructions[1]) == 10 &&
                 instructionSize(image.code[0].instructions[2]) == 5,
             "Comparison and branch sizes must match the VM encoding");
+}
+
+void checkOptimization() {
+    using namespace fetor::vm;
+    const fetor::SourceOrigin origin{"flow.fed", {8, 2}};
+    Program program;
+    program.code = {
+        {"entry",
+         {{JumpIfNonzero{FrameSlot{0}, {"body"}}, origin},
+          {Jump{{"alias"}}, origin}}},
+        {"alias", {}},
+        {"body", {{Jump{{"entry"}}, origin}}},
+    };
+    std::ostringstream raw;
+    writeAssembly(program, raw);
+    require(raw.str().find("jmp alias") != std::string::npos,
+            "Printing must not silently optimize IR");
+
+    optimize(program);
+    require(std::holds_alternative<JumpIfNonzero>(
+                program.code.front().instructions.front().data) &&
+                std::holds_alternative<Jump>(
+                    program.code.back().instructions.back().data),
+            "Optimization must preserve conditional/backward control flow");
+    require(program.code.front().instructions.front().origin.location.line == 8,
+            "Optimization must preserve source origins");
+
+    std::ostringstream once, twice;
+    writeAssembly(program, once);
+    optimize(program);
+    writeAssembly(program, twice);
+    require(once.str() == twice.str(), "Optimization must be idempotent");
 }
 
 void checkGrouping() {
@@ -312,7 +344,7 @@ void checkBlockOrder() {
     for (auto& block : graph.blocks)
         if (auto* execution = std::get_if<fetor::Execute>(&block.terminator))
             execution->target = reversed(execution->target);
-    const auto result = fetor::generate(analysis);
+    const auto result = fetor::generate(analysis, false);
     require(std::holds_alternative<fetor::vm::Program>(result),
             "Local allocation must not depend on block order");
     const auto& image = std::get<fetor::vm::Program>(result);
@@ -509,6 +541,7 @@ int main() {
     try {
         checkListing();
         checkControlInstructions();
+        checkOptimization();
         checkGrouping();
         checkConstants();
         checkStageBoundary();

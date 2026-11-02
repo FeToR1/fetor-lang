@@ -26,3 +26,7 @@ add_test(NAME initialization COMMAND initialization_test)
 add_executable(codegen_test codegen.cpp)
 target_link_libraries(codegen_test PRIVATE fetor_frontend fetor_analysis fetor_backend)
 add_test(NAME codegen COMMAND codegen_test)
+
+add_executable(optimizer_test optimizer.cpp)
+target_link_libraries(optimizer_test PRIVATE fetor_frontend fetor_analysis fetor_backend)
+add_test(NAME optimizer COMMAND optimizer_test)

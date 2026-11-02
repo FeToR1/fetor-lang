@@ -9,6 +9,7 @@ target_include_directories(fetor_analysis PUBLIC "${FETOR_PUBLIC_INCLUDE_DIR}")
 add_library(fetor_backend STATIC
     backend/codegen.cpp
     backend/ir.cpp
+    backend/optimize.cpp
     backend/target.cpp
     backend/assembly.cpp
 )
