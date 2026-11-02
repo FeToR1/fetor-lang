@@ -18,7 +18,7 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr const char* usage =
-    "Usage: fetor [--ast | --asm file] [--cfg] [-o directory] "
+    "Usage: fetor [--ast | --asm file] [--cfg] [--no-opt] [-o directory] "
     "<input.fed>...\n";
 
 struct Options {
@@ -27,6 +27,7 @@ struct Options {
     fs::path assemblyFile;
     bool ast = false;
     bool cfg = false;
+    bool optimize = true;
 };
 
 Options parseArguments(int argc, char* argv[]) {
@@ -44,6 +45,8 @@ Options parseArguments(int argc, char* argv[]) {
             options.assemblyFile = argv[i];
         } else if (!positional && argument == "--cfg") {
             options.cfg = true;
+        } else if (!positional && argument == "--no-opt") {
+            options.optimize = false;
         } else if (!positional && argument == "-o") {
             if (++i == argc || std::string(argv[i]).empty())
                 throw std::runtime_error("-o requires an output directory");
@@ -222,7 +225,7 @@ int main(int argc, char* argv[]) {
         printErrors(analysis.errors);
         bool success = input.success && analysis.errors.empty();
         if (!options.assemblyFile.empty() && success) {
-            const auto generated = fetor::generate(analysis);
+            const auto generated = fetor::generate(analysis, options.optimize);
             if (const auto* program =
                     std::get_if<fetor::vm::Program>(&generated)) {
                 writeOutput(options.assemblyFile, outputs,
