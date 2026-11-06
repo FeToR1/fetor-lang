@@ -128,7 +128,7 @@ class Lowerer {
     }
     vm::FrameSlot temporary(SourceLocation location) {
         // Only representation limits belong here. Target capacity is checked
-        // after optimization, when unused slots can have been removed.
+        // after the complete frame and instruction sequence are known.
         if (frameBytes_ >
             std::numeric_limits<std::int32_t>::max() - vm::wordSize)
             fail(location, "Function frame exceeds the addressable range");

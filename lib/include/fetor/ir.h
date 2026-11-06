@@ -167,7 +167,7 @@ using InstructionData =
                  CheckShift32, ReadLine, ParseInput, Output, AllocateArray,
                  ArrayAddress, ArrayLength, Halt>;
 
-// Metadata travels with each instruction through optimization passes.
+// Source location of each generated instruction.
 struct Instruction {
     InstructionData data;
     SourceOrigin origin;
@@ -202,8 +202,9 @@ std::size_t constantSize(const ConstantValue& value);
 std::uint32_t instructionSize(const InstructionData& instruction);
 std::uint32_t instructionSize(const Instruction& instruction);
 
-// Passes transform IR; printing only serializes it.
+// Removes only final unconditional jumps to the immediately next fragment.
 void optimize(Program& program);
+// Printing only serializes IR.
 void writeAssembly(const Program& program, std::ostream& output);
 
 }  // namespace fetor::vm

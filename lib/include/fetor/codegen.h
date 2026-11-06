@@ -10,8 +10,8 @@ namespace fetor {
 
 using GenerationResult = std::variant<vm::Program, std::vector<AnalysisError>>;
 
-// Builds machine IR for reachable functions, optimizes it, then checks
-// capacity. Returns no partial program on analysis/code generation errors.
+// Builds machine IR for reachable functions, optionally removes jumps to the
+// next fragment, then checks capacity. Returns no partial program on errors.
 GenerationResult generate(const AnalysisResult& analysis,
                           bool optimizeIR = true);
 

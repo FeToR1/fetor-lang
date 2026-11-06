@@ -152,6 +152,18 @@ void checkOptimization() {
             "Printing must not silently optimize IR");
 
     optimize(program);
+    require(program.code.size() == 3 && program.code[0].name == "entry" &&
+                program.code[0].instructions.size() == 1 &&
+                program.code[1].name == "alias" &&
+                program.code[1].instructions.empty() &&
+                program.code[2].name == "body" &&
+                program.code[2].instructions.size() == 1 &&
+                std::get<JumpIfNonzero>(program.code[0].instructions[0].data)
+                        .target.name == "body" &&
+                std::get<Jump>(program.code[2].instructions[0].data)
+                        .target.name == "entry",
+            "Only the jump to the next fragment may change; labels and other "
+            "targets must remain intact");
     require(std::holds_alternative<JumpIfNonzero>(
                 program.code.front().instructions.front().data) &&
                 std::holds_alternative<Jump>(

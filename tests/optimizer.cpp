@@ -469,10 +469,11 @@ void checkConstantsAndErrors() {
         equivalent("print(-1 " + op + " 1U); 0");
     }
     const auto program = compile(analyze("20 + 22"), true);
-    require(bytes(program) == 19 && program.constants.size() == 1 &&
-                std::get<std::uint64_t>(program.constants.front().value) == 42,
-            "A constant result must fold and its unused intermediate constants "
-            "must disappear");
+    require(count<Arithmetic64>(program) == 1 &&
+                program.constants.size() == 2 &&
+                std::get<std::uint64_t>(program.constants[0].value) == 20 &&
+                std::get<std::uint64_t>(program.constants[1].value) == 22,
+            "Constant expressions must retain their computation and operands");
 }
 
 void checkEffectsAndCopies() {
@@ -491,15 +492,14 @@ void checkEffectsAndCopies() {
                "function unused() as int 3 end function");
     const auto dead =
         compile(analyze("dim a as int a = input(); a + 3; a"), true);
-    require(count<Arithmetic64>(dead) == 0 && count<Move64>(dead) == 0 &&
+    require(count<Arithmetic64>(dead) == 1 && count<Move64>(dead) > 0 &&
                 count<ParseInput>(dead) == 1,
-            "Copy propagation and liveness must remove unused chains while "
-            "retaining input");
+            "Unused computations and local stores must remain inspectable");
     const auto overwritten =
         compile(analyze("dim a as int a = input(); a = 10; a = 20; a"), true);
     require(
-        count<Move64>(overwritten) == 0 && count<ParseInput>(overwritten) == 1,
-        "Overwritten direct stores must disappear without removing input");
+        count<Move64>(overwritten) >= 3 && count<ParseInput>(overwritten) == 1,
+        "Every assignment must retain its store for source-level stepping");
 }
 
 void checkFlowAndCalls() {
@@ -530,12 +530,16 @@ void checkFlowAndCalls() {
                "1) + fib(n - 2) end function");
     equivalent("if false then helper(); end if 42", {},
                "function helper() as int print(99); 0 end function");
-    const auto deadCall =
+    const auto conditionalCall =
         compile(analyze("if false then helper(); end if 42",
                         "function helper() as int 0 end function"),
                 true);
-    for (const auto& fragment : deadCall.code)
-        require(fragment.name != "helper_entry", "Dead callees must disappear");
+    bool helper = false;
+    for (const auto& fragment : conditionalCall.code)
+        helper |= fragment.name == "helper_entry";
+    require(helper && count<JumpIfNonzero>(conditionalCall) == 1 &&
+                count<Call>(conditionalCall) == 2,
+            "Constant conditions must retain both branches and their callees");
 }
 
 void checkCapacityAndMemory() {
@@ -556,9 +560,9 @@ void checkCapacityAndMemory() {
     const auto raw = fetor::generate(analysis, false);
     require(std::holds_alternative<std::vector<fetor::AnalysisError>>(raw),
             "Raw constants must exceed the bank");
-    const auto optimized = compile(analysis, true);
-    require(optimized.constants.size() == 1,
-            "Unreachable constants must be pruned before checking capacity");
+    const auto optimized = fetor::generate(analysis, true);
+    require(std::holds_alternative<std::vector<fetor::AnalysisError>>(optimized),
+            "Jump cleanup must not hide oversized constants in a branch");
 
     auto arrays = compile(
         analyze("dim a as int() a = array(3); a(0) = 7; a(0); 42"), true);
