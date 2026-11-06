@@ -81,7 +81,7 @@ class Lowerer {
         std::get<vm::Enter>(program_.code[entry].instructions[0].data).bytes =
             frameBytes_;
         debug.frameBytes = frameBytes_;
-        program_.functions.push_back(std::move(debug));
+        program_.debug.functions.push_back(std::move(debug));
     }
 
     const AnalysisResult& analysis_;

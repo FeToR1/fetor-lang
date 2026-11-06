@@ -17,10 +17,11 @@ void require(bool condition, const std::string& message) {
 
 const FunctionDebugInfo& function(const Program& program,
                                   const std::string& name) {
-    const auto found =
-        std::find_if(program.functions.begin(), program.functions.end(),
-                     [&](const auto& info) { return info.name == name; });
-    require(found != program.functions.end(), "Missing function: " + name);
+    const auto found = std::find_if(
+        program.debug.functions.begin(), program.debug.functions.end(),
+        [&](const auto& info) { return info.name == name; });
+    require(found != program.debug.functions.end(),
+            "Missing function: " + name);
     return *found;
 }
 
@@ -125,7 +126,7 @@ bool accessAt(const Program& program, const VariableDebugInfo& variable,
 
 void checkDebugInfo(bool optimized) {
     const auto program = compile(optimized);
-    require(program.functions.size() == 2,
+    require(program.debug.functions.size() == 2,
             "Only emitted functions need metadata; recursion must not "
             "duplicate it");
     const auto& main = function(program, "main");
@@ -167,7 +168,7 @@ void checkDebugInfo(bool optimized) {
                 std::vector<std::size_t>{1, 2},
         "Locals must retain array shapes, unused declarations and real slots");
 
-    for (const auto& info : program.functions) {
+    for (const auto& info : program.debug.functions) {
         require(info.origin.sourceName == info.name + ".fed" &&
                     info.origin.location.line == 1,
                 "Function origins must identify their own source file");

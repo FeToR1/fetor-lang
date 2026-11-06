@@ -208,13 +208,16 @@ struct FunctionDebugInfo {
     std::vector<VariableDebugInfo>
         locals;  // Distinct entries for shadowed names.
 };
+struct DebugInfo {
+    // Owned descriptions of emitted functions; no references to AST or CFG.
+    std::vector<FunctionDebugInfo> functions;
+};
 // Target-specific IR. Contains no assembly syntax or encoded instruction sizes.
 struct Program {
     std::vector<CodeFragment> code;
     std::vector<ConstantData> constants;
     std::vector<ReservedData> data;
-    // Owned descriptions of emitted functions; no references to AST or CFG.
-    std::vector<FunctionDebugInfo> functions;
+    DebugInfo debug;
 };
 
 FrameSlot parameterSlot(std::size_t index, std::size_t count);
