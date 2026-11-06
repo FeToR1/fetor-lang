@@ -38,3 +38,8 @@ add_test(NAME debug_info COMMAND debug_info_test)
 add_executable(debug_section_test debug_section.cpp)
 target_link_libraries(debug_section_test PRIVATE fetor_frontend fetor_analysis fetor_backend)
 add_test(NAME debug_section COMMAND debug_section_test)
+
+add_executable(inspector_test inspector.cpp)
+target_link_libraries(inspector_test PRIVATE fetor_inspector)
+add_test(NAME inspector COMMAND inspector_test)
+set_tests_properties(inspector PROPERTIES TIMEOUT 20)

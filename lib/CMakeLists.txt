@@ -15,3 +15,11 @@ add_library(fetor_backend STATIC
     backend/debug.cpp
 )
 target_include_directories(fetor_backend PUBLIC "${FETOR_PUBLIC_INCLUDE_DIR}")
+
+add_library(fetor_inspector STATIC
+    inspector/mi.cpp
+    inspector/child_process.cpp
+    inspector/session.cpp
+    inspector/console.cpp
+)
+target_include_directories(fetor_inspector PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/inspector")
