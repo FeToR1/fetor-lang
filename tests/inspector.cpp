@@ -1,5 +1,6 @@
 #include <chrono>
 #include <filesystem>
+#include <future>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -171,6 +172,18 @@ void checkConsole(const std::string& executable) {
 
 void checkFailures(const std::string& executable) {
     std::ostringstream output;
+    {
+        fetor::inspect::Session session({executable, "--fake", "timeout"}, 2s,
+                                        output);
+        auto interrupt = std::async(std::launch::async, [&] {
+            std::this_thread::sleep_for(150ms);
+            session.requestInterrupt();
+        });
+        session.request("-exec-run", true);
+        interrupt.get();
+        require(!session.running() && session.stop(),
+                "An editor must be able to pause while execution is pending");
+    }
     {
         fetor::inspect::Session session({executable, "--fake", "stop-first"},
                                         1s, output);

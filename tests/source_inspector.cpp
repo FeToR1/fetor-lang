@@ -8,8 +8,10 @@
 
 #include "console.h"
 #include "debug_info.h"
+#include "ide.h"
 #include "machine.h"
 #include "session.h"
+#include "source_debugger.h"
 
 namespace {
 using namespace fetor::inspect;
@@ -114,16 +116,18 @@ int backend() {
         } else if (command.rfind("-break-delete ", 0) == 0) {
             const auto id = Machine::integer(command.substr(14));
             if (id >= points.size())
-                throw std::runtime_error("Invalid fake breakpoint ID: " + command +
-                                         ", size=" + std::to_string(points.size()));
+                throw std::runtime_error(
+                    "Invalid fake breakpoint ID: " + command +
+                    ", size=" + std::to_string(points.size()));
             points.erase(points.begin() + id);
             done();
         } else if (command.rfind("-break-enable ", 0) == 0 ||
                    command.rfind("-break-disable ", 0) == 0) {
             const bool enabled = command.rfind("-break-enable ", 0) == 0;
             const auto id = Machine::integer(command.substr(enabled ? 14 : 15));
-            require(id < points.size(), "Invalid fake breakpoint ID: " + command +
-                                            ", size=" + std::to_string(points.size()));
+            require(id < points.size(),
+                    "Invalid fake breakpoint ID: " + command +
+                        ", size=" + std::to_string(points.size()));
             points[id].second = enabled;
             done();
         } else if (command.rfind("-data-read-memory-bytes ", 0) == 0) {
@@ -333,11 +337,46 @@ void checkTemporaryPoints(const std::string& executable) {
         "breakline 5\nbreaks\nquit\n");
     console(session, commands, output, false, &debug, FETOR_TEST_ROOT);
     const auto text = output.str();
-    require(text.find("0  0x43  disabled") != std::string::npos &&
-                text.find("0  0x43  enabled") != std::string::npos &&
-                text.find("1  0x") == std::string::npos &&
-                text.find("Error:") == std::string::npos,
-            "Temporary points must preserve user points and their state:\n" + text);
+    require(
+        text.find("0  0x43  disabled") != std::string::npos &&
+            text.find("0  0x43  enabled") != std::string::npos &&
+            text.find("1  0x") == std::string::npos &&
+            text.find("Error:") == std::string::npos,
+        "Temporary points must preserve user points and their state:\n" + text);
+}
+
+void checkValueViews(const std::string& executable) {
+    const auto debug = symbols();
+    std::ostringstream output;
+    Session session({executable, "--fake"}, std::chrono::seconds(3), output);
+    Machine machine(session);
+    SourceDebugger source(machine, debug, FETOR_TEST_ROOT);
+    source.start();
+    require(!source.inspectVariables(source.current(), false)[0].word,
+            "Uninitialized value must not expose frame memory");
+    source.stepIn();
+    require(source.current().pc == 22,
+            "Step in must reach the next expression");
+    auto frame = source.current();
+    frame.fp = 120;
+    require(source.inspectVariables(frame, false)[0].word == 99,
+            "Variables must use the selected frame rather than current FP");
+    const ValueLocation matrix{{"int", {2}}, 2048, {}};
+    const auto rows = source.children(matrix, 0, 10);
+    require(rows.size() == 2 && rows[1].name == "[1]" &&
+                source.formatValue(rows[1].location) == "[3, 4]",
+            "Matrix rows must preserve their shape and memory offset");
+    const auto cells = source.children(rows[1].location, 1, 1);
+    require(cells.size() == 1 && cells[0].name == "[1]" &&
+                source.formatValue(cells[0].location) == "4" &&
+                cells[0].address == 2088,
+            "Array paging must preserve indices and element addresses");
+    const auto nested = source.children({{"int", {1, 1}}, 2304, {}}, 0, 2);
+    require(source.formatValue(nested[0].location) == "[7, 8]" &&
+                source.formatValue(nested[1].location) == "null",
+            "Nested array children must preserve reference types");
+    source.stepOut();
+    require(machine.finished(), "Step out of main must finish the program");
 }
 }  // namespace
 
@@ -345,9 +384,18 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--fake") return backend();
     try {
         const auto executable = std::filesystem::absolute(argv[0]).u8string();
+        if (argc == 2 && std::string(argv[1]) == "--ide-fake") {
+            IdeOutput events(std::cout);
+            Session session({executable, "--fake"}, std::chrono::seconds(3),
+                            events);
+            events.flush();
+            ide(session, std::cin, std::cout, symbols(), FETOR_TEST_ROOT);
+            return 0;
+        }
         checkValues(executable);
         checkShadow(executable);
         checkTemporaryPoints(executable);
+        checkValueViews(executable);
         const auto debug = symbols();
         std::ostringstream output;
         Session session(

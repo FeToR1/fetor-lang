@@ -13,6 +13,7 @@
 
 #include "console.h"
 #include "debug_info.h"
+#include "ide.h"
 #include "session.h"
 
 namespace {
@@ -20,7 +21,7 @@ const char* usage =
     "Usage: fetor-inspect [--timeout seconds] [--python executable] "
     "[--bridge vm.py] [--input file] [--source-root directory] [--step-limit "
     "count] "
-    "[program.ptptb]\n"
+    "[--ide] [program.ptptb]\n"
     "       fetor-inspect [--timeout seconds] [program.ptptb] --backend "
     "command [args...]\n";
 
@@ -33,6 +34,7 @@ struct Options {
     std::filesystem::path sourceRoot = std::filesystem::current_path();
     std::size_t stepLimit = 10000;
     bool binarySpecified = false;
+    bool ide = false;
     std::optional<std::filesystem::path> input;
 };
 
@@ -41,6 +43,10 @@ Options parse(int argc, char** argv) {
     bool binary = false;
     for (int i = 1; i < argc; ++i) {
         const std::string option = argv[i];
+        if (option == "--ide") {
+            result.ide = true;
+            continue;
+        }
         if (option == "--backend") {
             while (++i < argc) result.backend.emplace_back(argv[i]);
             if (result.backend.empty())
@@ -138,11 +144,23 @@ int main(int argc, char** argv) {
 #else
         const bool prompt = isatty(STDIN_FILENO) != 0;
 #endif
-        fetor::inspect::Session session(options.backend, options.timeout,
-                                        std::cout);
-        fetor::inspect::console(session, std::cin, std::cout, prompt,
-                                debug ? &*debug : nullptr, options.sourceRoot,
-                                options.stepLimit);
+        if (options.ide) {
+            if (!debug || debug->version < 3)
+                throw std::runtime_error(
+                    "Rebuild the binary with debug information version 3");
+            fetor::inspect::IdeOutput events(std::cout);
+            fetor::inspect::Session session(options.backend, options.timeout,
+                                            events);
+            events.flush();
+            fetor::inspect::ide(session, std::cin, std::cout, *debug,
+                                options.sourceRoot, options.stepLimit);
+        } else {
+            fetor::inspect::Session session(options.backend, options.timeout,
+                                            std::cout);
+            fetor::inspect::console(session, std::cin, std::cout, prompt,
+                                    debug ? &*debug : nullptr,
+                                    options.sourceRoot, options.stepLimit);
+        }
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "Inspector: " << error.what() << '\n';

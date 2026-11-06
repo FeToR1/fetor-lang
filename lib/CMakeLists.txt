@@ -25,5 +25,6 @@ add_library(fetor_inspector STATIC
     inspector/child_process.cpp
     inspector/session.cpp
     inspector/console.cpp
+    inspector/ide.cpp
 )
 target_include_directories(fetor_inspector PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/inspector")

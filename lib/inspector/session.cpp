@@ -28,10 +28,17 @@ Session::~Session() {
 
 mi::Record Session::receive(Clock::time_point deadline) {
     while (Clock::now() < deadline) {
+        if (interruptRequested_.exchange(false) && running_)
+            process_.write("0-exec-interrupt");
         const auto remaining =
             std::chrono::duration_cast<std::chrono::milliseconds>(deadline -
                                                                   Clock::now());
-        const auto line = process_.readLine(remaining);
+        std::string line;
+        try {
+            line = process_.readLine(std::min(remaining, 100ms));
+        } catch (const Timeout&) {
+            continue;
+        }
         auto record = mi::parse(line);
         if (!record) {
             if (!line.empty() && line != "Completed.") output_ << line << '\n';
