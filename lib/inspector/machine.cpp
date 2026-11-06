@@ -102,13 +102,20 @@ std::vector<Breakpoint> Machine::breakpoints() {
     return result;
 }
 std::uint32_t Machine::addBreakpoint(std::uint32_t address) {
-    const auto reply =
-        session_.request("-break-insert " + Machine::address(address));
-    return static_cast<std::uint32_t>(
-        integer(field(reply.value, "bkpt").get("number")));
+    session_.request("-break-insert " + Machine::address(address));
+    // The VM sorts its table by address, so inserting a point can renumber
+    // existing points. Read the current table instead of caching indices.
+    const auto points = breakpoints();
+    for (auto point = points.rbegin(); point != points.rend(); ++point)
+        if (point->address == address) return point->id;
+    throw CommandError("VM did not report the inserted breakpoint");
 }
 void Machine::removeBreakpoint(std::uint32_t id) {
     session_.request("-break-delete " + std::to_string(id));
+}
+void Machine::setBreakpointEnabled(std::uint32_t id, bool enabled) {
+    session_.request(std::string(enabled ? "-break-enable " : "-break-disable ") +
+                     std::to_string(id));
 }
 bool Machine::trapped() const {
     if (!session_.stop()) return false;

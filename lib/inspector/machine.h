@@ -22,6 +22,7 @@ class Machine {
     std::vector<Breakpoint> breakpoints();
     std::uint32_t addBreakpoint(std::uint32_t address);
     void removeBreakpoint(std::uint32_t id);
+    void setBreakpointEnabled(std::uint32_t id, bool enabled);
     void run() { session_.request("-exec-run", true); }
     void step() { session_.request("-exec-next-instruction", true); }
     void resume() { session_.request("-exec-continue", true); }

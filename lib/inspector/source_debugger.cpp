@@ -22,28 +22,51 @@ bool sameFile(const std::string& recorded, const std::string& requested,
 }
 class TemporaryBreakpoints {
    public:
-    explicit TemporaryBreakpoints(Machine& machine) : machine_(machine) {}
+    TemporaryBreakpoints(Machine& machine, std::vector<Breakpoint> original)
+        : machine_(machine), original_(std::move(original)) {}
     ~TemporaryBreakpoints() {
         if (machine_.finished()) return;
-        std::sort(ids_.rbegin(), ids_.rend());
-        for (const auto id : ids_) try {
+        try {
+            std::vector<std::uint32_t> ids;
+            for (const auto& point : machine_.breakpoints())
+                if (created_.count(point.address)) ids.push_back(point.id);
+            std::sort(ids.rbegin(), ids.rend());
+            for (const auto id : ids)
                 machine_.removeBreakpoint(id);
-            } catch (...) {
-            }
+            for (const auto& point : machine_.breakpoints())
+                if (reenabled_.count(point.address))
+                    machine_.setBreakpointEnabled(point.id, false);
+        } catch (...) {
+        }
     }
-    void add(std::uint32_t address, const std::set<std::uint32_t>& existing) {
-        if (!existing.count(address) && addresses_.insert(address).second)
-            ids_.push_back(machine_.addBreakpoint(address));
+    void add(std::uint32_t address) {
+        if (!addresses_.insert(address).second) return;
+        const auto existing = std::find_if(
+            original_.begin(), original_.end(), [&](const auto& point) {
+                return point.address == address;
+            });
+        if (existing == original_.end()) {
+            machine_.addBreakpoint(address);
+            created_.insert(address);
+        } else if (!existing->enabled) {
+            for (const auto& point : machine_.breakpoints())
+                if (point.address == address) {
+                    machine_.setBreakpointEnabled(point.id, true);
+                    reenabled_.insert(address);
+                    break;
+                }
+        }
     }
 
    private:
     Machine& machine_;
-    std::vector<std::uint32_t> ids_;
+    std::vector<Breakpoint> original_;
+    std::set<std::uint32_t> created_, reenabled_;
     std::set<std::uint32_t> addresses_;
 };
-std::set<std::uint32_t> userAddresses(Machine& machine) {
+std::set<std::uint32_t> userAddresses(const std::vector<Breakpoint>& points) {
     std::set<std::uint32_t> result;
-    for (const auto& point : machine.breakpoints())
+    for (const auto& point : points)
         if (point.enabled) result.insert(point.address);
     return result;
 }
@@ -159,9 +182,8 @@ void SourceDebugger::start() {
             address = target.expressions[id].entry;
             break;
         }
-    const auto existing = userAddresses(machine_);
-    TemporaryBreakpoints temporary(machine_);
-    temporary.add(address, existing);
+    TemporaryBreakpoints temporary(machine_, machine_.breakpoints());
+    temporary.add(address);
     if (machine_.started()) {
         machine_.step();
         if (machine_.finished() || current().pc == address) return;
@@ -204,18 +226,18 @@ void SourceDebugger::next() {
     }
     const auto id = *original.instruction->expression;
     const auto entry = original.function->expressions.at(id).entry;
-    const auto existing = userAddresses(machine_);
-    TemporaryBreakpoints temporary(machine_);
+    const auto points = machine_.breakpoints();
+    const auto existing = userAddresses(points);
+    TemporaryBreakpoints temporary(machine_, points);
     for (std::size_t group = 0; group < original.function->expressions.size();
          ++group)
         if (executable(info_, *original.function, group))
-            temporary.add(original.function->expressions[group].entry,
-                          existing);
+            temporary.add(original.function->expressions[group].entry);
     if (original.fp >= 8) {
         const auto header = machine_.memory("Data", original.fp - 8, 8);
         const auto caller =
             static_cast<std::uint32_t>(Machine::bigEndian(header, 4, 4));
-        if (info_.functionAt(caller)) temporary.add(caller, existing);
+        if (info_.functionAt(caller)) temporary.add(caller);
     }
     for (std::size_t step = 0; step < stepLimit_; ++step) {
         machine_.step();
@@ -274,6 +296,7 @@ bool SourceDebugger::execute(const std::vector<std::string>& words,
         const auto points = machine_.breakpoints();
         if (command == "breakline") {
             for (const auto address : addresses) {
+                const auto points = machine_.breakpoints();
                 const auto existing = std::find_if(
                     points.begin(), points.end(), [&](const auto& point) {
                         return point.address == address;
@@ -281,6 +304,8 @@ bool SourceDebugger::execute(const std::vector<std::string>& words,
                 const auto id = existing == points.end()
                                     ? machine_.addBreakpoint(address)
                                     : existing->id;
+                if (existing != points.end() && !existing->enabled)
+                    machine_.setBreakpointEnabled(id, true);
                 output << "Breakpoint " << id << " at " << file << ':' << line
                        << " (" << Machine::address(address) << ").\n";
             }

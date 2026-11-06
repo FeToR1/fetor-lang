@@ -98,8 +98,10 @@ int backend() {
             const auto address = static_cast<std::uint32_t>(
                 Machine::integer(command.substr(14)));
             points.push_back({address, true});
-            done(",bkpt={number=\"" + std::to_string(points.size() - 1) +
-                 "\",addr=\"" + Machine::address(address) + "\"}");
+            std::sort(points.begin(), points.end());
+            // Table indices can change after each insertion/deletion.
+            done(",bkpt={number=\"0\",addr=\"" + Machine::address(address) +
+                 "\"}");
         } else if (command == "-break-list") {
             std::string rows;
             for (std::size_t i = 0; i < points.size(); ++i) {
@@ -112,8 +114,17 @@ int backend() {
         } else if (command.rfind("-break-delete ", 0) == 0) {
             const auto id = Machine::integer(command.substr(14));
             if (id >= points.size())
-                throw std::runtime_error("Invalid fake breakpoint ID");
+                throw std::runtime_error("Invalid fake breakpoint ID: " + command +
+                                         ", size=" + std::to_string(points.size()));
             points.erase(points.begin() + id);
+            done();
+        } else if (command.rfind("-break-enable ", 0) == 0 ||
+                   command.rfind("-break-disable ", 0) == 0) {
+            const bool enabled = command.rfind("-break-enable ", 0) == 0;
+            const auto id = Machine::integer(command.substr(enabled ? 14 : 15));
+            require(id < points.size(), "Invalid fake breakpoint ID: " + command +
+                                            ", size=" + std::to_string(points.size()));
+            points[id].second = enabled;
             done();
         } else if (command.rfind("-data-read-memory-bytes ", 0) == 0) {
             std::istringstream args(command);
@@ -306,6 +317,28 @@ void checkShadow(const std::string& executable) {
                 output.str().find("x = 42") != std::string::npos,
             "Shadowed variables must resolve through lexical binding IDs");
 }
+
+void checkTemporaryPoints(const std::string& executable) {
+    auto debug = symbols();
+    DebugFunction caller;
+    caller.name = "caller";
+    caller.source = debug.functions[0].source;
+    caller.entry = 0;
+    caller.end = 7;
+    debug.functions.push_back(caller);
+    std::ostringstream output;
+    Session session({executable, "--fake"}, std::chrono::seconds(3), output);
+    std::istringstream commands(
+        "breakline 5\ndisable 0\nstart\nnext\nnext\nbreaks\n"
+        "breakline 5\nbreaks\nquit\n");
+    console(session, commands, output, false, &debug, FETOR_TEST_ROOT);
+    const auto text = output.str();
+    require(text.find("0  0x43  disabled") != std::string::npos &&
+                text.find("0  0x43  enabled") != std::string::npos &&
+                text.find("1  0x") == std::string::npos &&
+                text.find("Error:") == std::string::npos,
+            "Temporary points must preserve user points and their state:\n" + text);
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -314,6 +347,7 @@ int main(int argc, char** argv) {
         const auto executable = std::filesystem::absolute(argv[0]).u8string();
         checkValues(executable);
         checkShadow(executable);
+        checkTemporaryPoints(executable);
         const auto debug = symbols();
         std::ostringstream output;
         Session session(

@@ -86,7 +86,7 @@ void help(std::ostream& output) {
 }
 
 bool execute(Session& session, const std::vector<std::string>& words,
-             std::ostream& output, SourceDebugger* source) {
+             std::ostream& output, SourceDebugger* source, Machine& machine) {
     const auto& command = words[0];
     const auto count = [&](std::size_t expected) {
         if (words.size() != expected)
@@ -168,11 +168,9 @@ bool execute(Session& session, const std::vector<std::string>& words,
     } else if (command == "break") {
         count(2);
         // The VM expects a numeric expression, without GDB's leading '*'.
-        const auto record =
-            session.request("-break-insert " + address(number(words[1])));
-        const auto& breakpoint = field(record.value, "bkpt");
-        output << "Breakpoint " << breakpoint.get("number") << " at "
-               << breakpoint.get("addr") << ".\n";
+        const auto target = number(words[1]);
+        const auto id = machine.addBreakpoint(target);
+        output << "Breakpoint " << id << " at " << address(target) << ".\n";
     } else if (command == "breaks") {
         count(1);
         const auto record = session.request("-break-list");
@@ -219,8 +217,8 @@ void console(Session& session, std::istream& input, std::ostream& output,
         while (parser >> std::quoted(word)) words.push_back(word);
         if (words.empty()) continue;
         try {
-            active =
-                execute(session, words, output, source ? &*source : nullptr);
+            active = execute(session, words, output,
+                             source ? &*source : nullptr, machine);
         } catch (const CommandError& error) {
             output << "Error: " << error.what() << '\n';
         } catch (const std::invalid_argument& error) {
