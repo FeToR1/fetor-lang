@@ -301,26 +301,16 @@ print(matrix);
 
 Локальный `.vscode/launch.json` уже настроен и исключён из Git. Для новой копии проекта скопируй `.vscode/launch.example.json` в `.vscode/launch.json`. Учётные данные и задача сборки, и отладчик читают из `.local/remotetasks.json`; в конфигурациях их нет. Нужны расширение C/C++ (`ms-vscode.cpptools`) и установленный клиент RemoteTasks. Серверный префикс `0_` у имени исходника сопоставляется с открытым локальным файлом. У текущего серверного MI-интерфейса есть ограничение: точки останова и продолжение работают, но запрос стека вызовов C/C++-адаптер отклоняет как некорректный ответ.
 
-Ручной запуск из PowerShell:
+Сборка, запуск и подключение отладчика используют один скрипт `.vscode/vm.py` на Python 3.10+
 
-```powershell
-$auth = Get-Content .local/remotetasks.json -Raw | ConvertFrom-Json
-$env:Portable_RemoteTasks_Manager_Login = [string]$auth.login
-$env:Portable_RemoteTasks_Manager_Password = [string]$auth.password
-$rt = '.tools/RemoteTasks/Portable.RemoteTasks.Manager.exe'
-$connection = @('-sslcfg', '.tools/RemoteTasks/ssl-cfg.yaml', '-sslv', 'Tls12')
-
-& $rt @connection -w -id -q -s Assemble definitionFile vm/fetor.target.pdsl archName Fetor asmListing vm/examples/add.asm
+```sh
+python .vscode/vm.py run vm/examples/add.asm
 ```
 
-Скопировать идентификатор завершённого задания из вывода, скачать бинарный модуль и выполнить его:
+`run файл.asm` собирает листинг на сервере, скачивает бинарник и запускает его. Отдельно доступны `assemble файл.asm`, `run файл.ptptb` и `debug файл.ptptb`. Без имени файла `run` и `debug` используют `build/vm/current.ptptb`. Задачи и конфигурация отладчика VS Code вызывают тот же скрипт.
 
-```powershell
-$assemblyId = Read-Host 'ID задания Assemble'
-New-Item -ItemType Directory -Path build/vm -Force | Out-Null
-& $rt @connection -q -g $assemblyId -r out.ptptb -o build/vm/add.ptptb
-[Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-& $rt @connection -ib -q -w -s ExecuteBinaryWithInteractiveInput definitionFile vm/fetor.target.pdsl archName Fetor binaryFileToRun build/vm/add.ptptb codeRamBankName Code ipRegStorageName PC finishMnemonicName hlt stdinRegStName IO stdoutRegStName IO
-```
+Скрипт отдельно проверяет состояние удалённой задачи, показывает серверный `stderr` и закрывает оставшийся клиент при ошибке. Запрос состояния ограничен 8 секундами; две подряд ошибки завершают запуск. Сборка ограничена 120 секундами. Исправное ожидание ввода не ограничено. Логи сохраняются в `build/vm/last-run-status.log`, `last-run-stderr.txt` и `last-run-id.txt`. Пересекающиеся запуски обнаруживаются, чтобы не принять другую задачу за текущую.
+
+Сам клиент RemoteTasks остаётся внешней зависимостью. На Windows используется `.tools/RemoteTasks/Portable.RemoteTasks.Manager.exe`; на Linux/macOS для этой .NET-версии нужен Mono. Другую команду клиента можно задать необязательным массивом `client` в `.local/remotetasks.json`, например `"client": ["mono", ".tools/RemoteTasks/Portable.RemoteTasks.Manager.exe"]`. Логин и пароль скрипт передаёт через окружение, а не через командную строку.
 
 Для отладчика из `.vscode/launch.example.json` используются те же имя архитектуры `Fetor`, банк кода `Code`, регистр `PC` и завершающая мнемоника `hlt`.

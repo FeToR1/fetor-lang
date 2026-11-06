@@ -2,5 +2,20 @@
     "C_Cpp.default.compileCommands": [
         "${workspaceFolder}/build/compile_commands.json"
     ],
-    "C_Cpp.default.cppStandard": "c++17"
+    "C_Cpp.default.cppStandard": "c++17",
+    "C_Cpp.default.includePath": [
+        "${workspaceFolder}/lib/include",
+        "${workspaceFolder}/lib/backend"
+    ],
+    "C_Cpp.default.browse.path": [
+        "${workspaceFolder}/lib",
+        "${workspaceFolder}/bin",
+        "${workspaceFolder}/tests"
+    ],
+    "C_Cpp.files.exclude": {
+        "**/build/**": true,
+        "**/.tools/**": true
+    },
+    "C_Cpp.intelliSenseCachePath": "${workspaceFolder}/build/.intellisense",
+    "C_Cpp.default.browse.databaseFilename": "${workspaceFolder}/build/.intellisense/browse.vc.db"
 }

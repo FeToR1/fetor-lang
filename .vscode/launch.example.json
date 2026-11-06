@@ -12,14 +12,13 @@
             "cwd": "${workspaceFolder}",
             "MIMode": "gdb",
             "pipeTransport": {
-                "pipeProgram": "powershell.exe",
+                "pipeProgram": "python",
                 "pipeArgs": [
-                    "-NoProfile",
-                    "-Command",
-                    "$ErrorActionPreference = 'Stop'; $auth = Get-Content -LiteralPath '.local/remotetasks.json' -Raw | ConvertFrom-Json; $env:Portable_RemoteTasks_Manager_Login = [string]$auth.login; $env:Portable_RemoteTasks_Manager_Password = [string]$auth.password; function Start-FetorDebugger { & '.tools/RemoteTasks/Portable.RemoteTasks.Manager.exe' -sslcfg '.tools/RemoteTasks/ssl-cfg.yaml' -sslv Tls12 -il -q -w -s MachineDebugBinaryWithInteractiveInput definitionFile 'vm/fetor.target.pdsl' archName Fetor binaryFileToRun 'build/vm/current.ptptb' codeRamBankName Code ipRegStorageName PC finishMnemonicName hlt stdinRegStName IO stdoutRegStName IO; exit $LASTEXITCODE };"
+                    "${workspaceFolder}/.vscode/vm.py",
+                    "debug"
                 ],
                 "pipeCwd": "${workspaceFolder}",
-                "debuggerPath": "Start-FetorDebugger",
+                "debuggerPath": "${workspaceFolder}/build/vm/current.ptptb",
                 "quoteArgs": true
             },
             "logging": {
@@ -29,6 +28,10 @@
             },
             "sourceFileMap": {
                 "${fileDirname}\\0_${fileBasename}": {
+                    "editorPath": "${file}",
+                    "useForBreakpoints": false
+                },
+                "${fileDirname}/0_${fileBasename}": {
                     "editorPath": "${file}",
                     "useForBreakpoints": false
                 }
