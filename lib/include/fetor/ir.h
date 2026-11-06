@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "fetor/location.h"
+#include "fetor/type.h"
 
 namespace fetor::vm {
 
@@ -190,11 +191,30 @@ struct ReservedData {
     std::uint32_t bytes;
     SourceOrigin origin;
 };
+struct VariableDebugInfo {
+    std::size_t id;  // Opaque LocalId from analysis, unique within a function.
+    std::string name;
+    Type type;
+    FrameSlot slot;
+    SourceOrigin origin;
+};
+struct FunctionDebugInfo {
+    std::string name;
+    Type returnType;
+    CodeLabel entry;
+    SourceOrigin origin;
+    std::uint32_t frameBytes = 0;
+    std::vector<VariableDebugInfo> parameters;  // Signature order.
+    std::vector<VariableDebugInfo>
+        locals;  // Distinct entries for shadowed names.
+};
 // Target-specific IR. Contains no assembly syntax or encoded instruction sizes.
 struct Program {
     std::vector<CodeFragment> code;
     std::vector<ConstantData> constants;
     std::vector<ReservedData> data;
+    // Owned descriptions of emitted functions; no references to AST or CFG.
+    std::vector<FunctionDebugInfo> functions;
 };
 
 FrameSlot parameterSlot(std::size_t index, std::size_t count);

@@ -39,6 +39,10 @@ class Lowerer {
     void buildFunction() {
         const auto& function = *graph_->function;
         requireValue(function.returnType, function.location);
+        vm::FunctionDebugInfo debug{function.name,
+                                    function.returnType,
+                                    entryLabel(function.name),
+                                    {graph_->sourceName, function.location}};
         locals_.clear();
         frameBytes_ = 0;
         nextLabel_ = 0;
@@ -46,17 +50,24 @@ class Lowerer {
         if (count > (vm::bankSize - vm::frameHeaderSize) / vm::wordSize)
             fail(function.location, "Function parameters exceed the Data bank");
         for (std::size_t i = 0; i < count; ++i) {
-            requireValue(function.parameters[i].type,
-                         function.parameters[i].location);
-            locals_.emplace(graph_->parameterIds.at(i),
-                            vm::parameterSlot(i, count));
+            const auto& parameter = function.parameters[i];
+            requireValue(parameter.type, parameter.location);
+            const auto id = graph_->parameterIds.at(i);
+            const auto slot = vm::parameterSlot(i, count);
+            locals_.emplace(id, slot);
+            debug.parameters.push_back(
+                {id,
+                 parameter.name,
+                 parameter.type,
+                 slot,
+                 {graph_->sourceName, parameter.location}});
         }
         // Allocate each local once, independently of block emission order.
         for (const auto& block : graph_->blocks)
             if (const auto* execution = std::get_if<Execute>(&block.terminator))
                 if (const auto* declaration =
                         std::get_if<LocalDeclaration>(&execution->statement))
-                    allocate(*declaration);
+                    allocate(*declaration, debug.locals);
         begin(entryLabel(function.name));
         const auto entry = program_.code.size() - 1;
         emit(vm::Enter{0},
@@ -69,6 +80,8 @@ class Lowerer {
         }
         std::get<vm::Enter>(program_.code[entry].instructions[0].data).bytes =
             frameBytes_;
+        debug.frameBytes = frameBytes_;
+        program_.functions.push_back(std::move(debug));
     }
 
     const AnalysisResult& analysis_;
@@ -152,10 +165,18 @@ class Lowerer {
         constants_.emplace(std::move(value), reference);
         return reference;
     }
-    void allocate(const LocalDeclaration& declaration) {
+    void allocate(const LocalDeclaration& declaration,
+                  std::vector<vm::VariableDebugInfo>& debug) {
         requireValue(declaration.type, declaration.location);
-        for (const auto& local : declaration.variables)
-            locals_.emplace(local.id, temporary(declaration.location));
+        for (const auto& local : declaration.variables) {
+            const auto slot = temporary(declaration.location);
+            locals_.emplace(local.id, slot);
+            debug.push_back({local.id,
+                             local.name,
+                             declaration.type,
+                             slot,
+                             {graph_->sourceName, declaration.location}});
+        }
     }
     void lower(const LocalDeclaration&) {}
     void lower(const OpPtr& operation) { lower(*operation); }
