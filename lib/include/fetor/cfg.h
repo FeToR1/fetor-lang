@@ -29,7 +29,8 @@ struct LocalDeclaration {
 
 struct PrintValue {
     OpPtr value;
-    OpPtr newline;  // Omitted means true.
+    OpPtr newline;            // Omitted means true.
+    SourceLocation location;  // The print keyword, before either expression.
 };
 
 using Statement = std::variant<LocalDeclaration, OpPtr, PrintValue>;

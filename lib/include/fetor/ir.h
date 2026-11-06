@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -168,10 +169,14 @@ using InstructionData =
                  CheckShift32, ReadLine, ParseInput, Output, AllocateArray,
                  ArrayAddress, ArrayLength, Halt>;
 
-// Source location of each generated instruction.
+using ExpressionId =
+    std::size_t;  // Index in the containing function's expressions.
+
+// Exact source location and optional source-level step group.
 struct Instruction {
     InstructionData data;
     SourceOrigin origin;
+    std::optional<ExpressionId> expression;
 };
 
 // An ordered, labeled fragment, not necessarily a basic block. Fallthrough
@@ -198,15 +203,23 @@ struct VariableDebugInfo {
     FrameSlot slot;
     SourceOrigin origin;
 };
+// One source-level step: an expression statement, condition, print or result.
+// All instructions it generates share its ID, including short-circuit branches.
+struct ExpressionDebugInfo {
+    SourceOrigin origin;
+    CodeLabel entry;  // Can label an empty fragment if no code survives.
+};
 struct FunctionDebugInfo {
     std::string name;
     Type returnType;
     CodeLabel entry;
+    CodeLabel end;  // Exclusive end of the function's code.
     SourceOrigin origin;
     std::uint32_t frameBytes = 0;
     std::vector<VariableDebugInfo> parameters;  // Signature order.
     std::vector<VariableDebugInfo>
         locals;  // Distinct entries for shadowed names.
+    std::vector<ExpressionDebugInfo> expressions;
 };
 struct DebugInfo {
     // Owned descriptions of emitted functions; no references to AST or CFG.

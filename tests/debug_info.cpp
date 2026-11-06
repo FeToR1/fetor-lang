@@ -34,6 +34,63 @@ const VariableDebugInfo& local(const FunctionDebugInfo& info,
     return *found;
 }
 
+std::size_t fragmentIndex(const Program& program, const CodeLabel& label) {
+    const auto found = std::find_if(
+        program.code.begin(), program.code.end(),
+        [&](const auto& fragment) { return fragment.name == label.name; });
+    require(found != program.code.end(), "Missing code label: " + label.name);
+    return static_cast<std::size_t>(found - program.code.begin());
+}
+
+void checkCodeMapping(const Program& program) {
+    std::size_t previousEnd = 0;
+    for (const auto& info : program.debug.functions) {
+        const auto first = fragmentIndex(program, info.entry);
+        const auto end = fragmentIndex(program, info.end);
+        require(first > previousEnd && first < end &&
+                    program.code[end].instructions.empty(),
+                "Function ranges must be ordered, disjoint and end at a label");
+        previousEnd = end;
+        require(!program.code[first].instructions.front().expression,
+                "Function prologues must not inherit a caller's expression");
+        for (std::size_t id = 0; id < info.expressions.size(); ++id) {
+            const auto& expression = info.expressions[id];
+            const auto entry = fragmentIndex(program, expression.entry);
+            require(first < entry && entry < end &&
+                        expression.origin.sourceName == info.origin.sourceName,
+                    "Expression entries must belong to their function");
+            const auto& code = program.code[entry].instructions;
+            require(code.empty() || code.front().expression == id,
+                    "The expression entry must point to its first instruction");
+        }
+        for (auto fragment = first; fragment < end; ++fragment)
+            for (const auto& instruction :
+                 program.code[fragment].instructions) {
+                if (!instruction.expression) continue;
+                const auto id = *instruction.expression;
+                require(id < info.expressions.size(),
+                        "Instruction expression IDs must resolve in their "
+                        "function");
+                const auto begin =
+                    fragmentIndex(program, info.expressions[id].entry);
+                const auto finish =
+                    id + 1 < info.expressions.size()
+                        ? fragmentIndex(program, info.expressions[id + 1].entry)
+                        : end;
+                require(
+                    begin <= fragment && fragment < finish &&
+                        instruction.origin.sourceName == info.origin.sourceName,
+                    "An instruction must lie within its expression's code");
+            }
+    }
+    for (const auto& instruction : program.code.front().instructions)
+        require(
+            !instruction.expression,
+            "Bootstrap instructions must not belong to a source expression");
+    require(previousEnd + 1 == program.code.size(),
+            "The final function's end must bound all emitted code");
+}
+
 Program compile(bool optimized) {
     const std::pair<std::string, std::string> sources[] = {
         {"main.fed", R"(function main() as int
@@ -126,6 +183,7 @@ bool accessAt(const Program& program, const VariableDebugInfo& variable,
 
 void checkDebugInfo(bool optimized) {
     const auto program = compile(optimized);
+    checkCodeMapping(program);
     require(program.debug.functions.size() == 2,
             "Only emitted functions need metadata; recursion must not "
             "duplicate it");
@@ -201,12 +259,120 @@ void checkDebugInfo(bool optimized) {
         }
     }
 }
+
+void checkExpressions(bool optimized) {
+    auto parsed = fetor::parse(R"(function main() as int
+    dim value as int
+    value = 1; value = value + 2;
+    print(
+        value +
+        probe(),
+        value > 0);
+    if value > 0 and probe() > 0 then
+        print(value);
+    end if
+    while value < 5
+        value = value + 1;
+    wend
+    value
+end function
+function probe() as int
+    1
+end function
+)");
+    require(parsed.tree && parsed.errors.empty(),
+            "Cannot parse expression fixture");
+    std::vector<fetor::SourceFile> files;
+    files.push_back({"expressions.fed", std::move(parsed.tree)});
+    auto analysis = fetor::analyze(std::move(files));
+    require(analysis.errors.empty(), "Cannot analyze expression fixture");
+    auto result = fetor::generate(analysis, optimized);
+    require(std::holds_alternative<Program>(result),
+            "Cannot generate expression fixture");
+    const auto& program = std::get<Program>(result);
+    checkCodeMapping(program);
+    const auto& main = function(program, "main");
+    require(main.expressions.size() == 8,
+            "Statements, conditions and results need separate step groups");
+    std::set<std::size_t> columns;
+    for (const auto& expression : main.expressions)
+        if (expression.origin.location.line == 3)
+            columns.insert(expression.origin.location.column);
+    require(columns.size() == 2,
+            "Two expressions on one line must keep distinct source positions");
+
+    bool multilineCall = false, conditionCall = false, loop = false,
+         resultGroup = false;
+    std::set<std::size_t> conditionFragments;
+    for (auto fragment = fragmentIndex(program, main.entry);
+         fragment < fragmentIndex(program, main.end); ++fragment)
+        for (const auto& instruction : program.code[fragment].instructions) {
+            if (!instruction.expression) continue;
+            const auto& expression =
+                main.expressions.at(*instruction.expression);
+            const auto line = expression.origin.location.line;
+            if (std::holds_alternative<Call>(instruction.data)) {
+                multilineCall |=
+                    instruction.origin.location.line == 6 && line == 4;
+                conditionCall |=
+                    instruction.origin.location.line == 8 && line == 8;
+            }
+            if (line == 8) conditionFragments.insert(fragment);
+            if (std::holds_alternative<JumpIfNonzero>(instruction.data))
+                loop |= line == 11;
+            if (std::holds_alternative<Return>(instruction.data))
+                resultGroup |= line == 14;
+            if (const auto* jump = std::get_if<Jump>(&instruction.data);
+                jump && jump->target.name.rfind("main_b", 0) == 0)
+                require(
+                    instruction.origin.location.line == line,
+                    "Continuation jumps must use their expression's origin");
+        }
+    require(
+        multilineCall && conditionCall && conditionFragments.size() > 1 &&
+            loop && resultGroup,
+        "Groups must span multiline operands and short-circuit code, retaining "
+        "exact instruction origins and control-flow boundaries");
+    const auto& probe = function(program, "probe");
+    require(probe.expressions.size() == 1 &&
+                probe.expressions[0].origin.location.line == 17,
+            "Callees must have their own expression IDs");
+}
+
+void checkEmptyExpression() {
+    auto parsed = fetor::parse("function main() as int\n1;\n2\nend function");
+    require(parsed.tree && parsed.errors.empty(),
+            "Cannot parse empty expression fixture");
+    std::vector<fetor::SourceFile> files;
+    files.push_back({"empty.fed", std::move(parsed.tree)});
+    auto result = fetor::generate(fetor::analyze(std::move(files)));
+    require(std::holds_alternative<Program>(result),
+            "Cannot generate empty expression fixture");
+    const auto& program = std::get<Program>(result);
+    checkCodeMapping(program);
+    const auto& main = function(program, "main");
+    require(main.expressions.size() == 2 &&
+                main.expressions[0].origin.location.line == 2 &&
+                main.expressions[1].origin.location.line == 3 &&
+                program.code[fragmentIndex(program, main.expressions[0].entry)]
+                    .instructions.empty(),
+            "Removing a fallthrough jump must keep expression IDs and labels "
+            "stable");
+    for (const auto& fragment : program.code)
+        for (const auto& instruction : fragment.instructions)
+            if (instruction.expression)
+                require(*instruction.expression == 1,
+                        "The next expression must keep its ID after cleanup");
+}
 }  // namespace
 
 int main() {
     try {
         checkDebugInfo(false);
         checkDebugInfo(true);
+        checkExpressions(false);
+        checkExpressions(true);
+        checkEmptyExpression();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

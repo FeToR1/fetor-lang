@@ -12,6 +12,29 @@
 namespace fetor {
 namespace {
 
+std::optional<SourceLocation> expressionLocation(const BasicBlock& block) {
+    if (const auto* execution = std::get_if<Execute>(&block.terminator))
+        return std::visit(
+            Overloaded{
+                [](const LocalDeclaration&) -> std::optional<SourceLocation> {
+                    return std::nullopt;
+                },
+                [](const OpPtr& operation) -> std::optional<SourceLocation> {
+                    return operation->location;
+                },
+                [](const PrintValue& print) -> std::optional<SourceLocation> {
+                    return print.location.line ? print.location
+                                               : print.value->location;
+                },
+            },
+            execution->statement);
+    if (const auto* branch = std::get_if<Branch>(&block.terminator))
+        return branch->condition->location;
+    if (const auto* result = std::get_if<Return>(&block.terminator))
+        return result->value->location;
+    return std::nullopt;
+}
+
 class Lowerer {
    public:
     Lowerer(const AnalysisResult& analysis, const FunctionCFG& main)
@@ -42,6 +65,7 @@ class Lowerer {
         vm::FunctionDebugInfo debug{function.name,
                                     function.returnType,
                                     entryLabel(function.name),
+                                    {function.name + "_end"},
                                     {graph_->sourceName, function.location}};
         locals_.clear();
         frameBytes_ = 0;
@@ -75,9 +99,18 @@ class Lowerer {
         jump(graph_->entry);
         for (BlockId id = 0; id < graph_->blocks.size(); ++id) {
             begin(label(id));
+            const auto location = expressionLocation(graph_->blocks[id]);
+            if (location) {
+                currentExpression_ = debug.expressions.size();
+                currentExpressionOrigin_ = *location;
+                debug.expressions.push_back(
+                    {{graph_->sourceName, *location}, label(id)});
+            }
             std::visit([&](const auto& node) { lower(node); },
                        graph_->blocks[id].terminator);
+            currentExpression_.reset();
         }
+        begin(debug.end);
         std::get<vm::Enter>(program_.code[entry].instructions[0].data).bytes =
             frameBytes_;
         debug.frameBytes = frameBytes_;
@@ -93,6 +126,8 @@ class Lowerer {
     std::unordered_map<LocalId, vm::FrameSlot> locals_;
     std::uint32_t frameBytes_ = 0;
     std::size_t nextLabel_ = 0;
+    std::optional<vm::ExpressionId> currentExpression_;
+    SourceLocation currentExpressionOrigin_;
 
     static vm::CodeLabel entryLabel(const std::string& name) {
         return {name + "_entry"};
@@ -108,7 +143,9 @@ class Lowerer {
         program_.code.push_back({label.name, {}});
     }
     void jump(BlockId target) {
-        emit(vm::Jump{label(target)}, graph_->function->location);
+        emit(vm::Jump{label(target)}, currentExpression_
+                                          ? currentExpressionOrigin_
+                                          : graph_->function->location);
     }
     void lower(const Execute& execution) {
         std::visit([&](const auto& statement) { lower(statement); },
@@ -137,7 +174,9 @@ class Lowerer {
     }
     void emit(vm::InstructionData instruction, SourceLocation location) {
         program_.code.back().instructions.push_back(
-            {std::move(instruction), {graph_->sourceName, location}});
+            {std::move(instruction),
+             {graph_->sourceName, location},
+             currentExpression_});
     }
     vm::FrameSlot temporary(SourceLocation location) {
         // Only representation limits belong here. Target capacity is checked
