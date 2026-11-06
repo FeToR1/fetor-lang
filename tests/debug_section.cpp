@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "debug_info.h"
 #include "fetor/codegen.h"
 #include "fetor/parse.h"
 
@@ -203,6 +204,17 @@ void checkSection(bool optimized) {
         }
     require(instructionCount == count && reader.finished(),
             "Debug payload must contain exactly its declared records");
+    const auto decoded = fetor::inspect::DebugInfo::decode(payload.bytes);
+    require(
+        decoded.functions.size() == program.debug.functions.size() &&
+            decoded.instructions.size() == count &&
+            decoded.functions[1].parameters[0].slot == -24 &&
+            decoded.functions[0].locals.size() == 2 &&
+            decoded.functions[0].source.file ==
+                program.debug.functions[0].origin.sourceName &&
+            decoded.functionAt(decoded.functions[1].entry)->name == "helper" &&
+            decoded.instructionAt(0)->end == 1,
+        "The inspector must decode the compiler's metadata independently");
     std::ostringstream formatted;
     formatted << std::hex << std::showbase << std::showpos;
     const auto flags = formatted.flags();

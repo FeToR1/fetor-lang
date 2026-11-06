@@ -36,10 +36,14 @@ target_link_libraries(debug_info_test PRIVATE fetor_frontend fetor_analysis feto
 add_test(NAME debug_info COMMAND debug_info_test)
 
 add_executable(debug_section_test debug_section.cpp)
-target_link_libraries(debug_section_test PRIVATE fetor_frontend fetor_analysis fetor_backend)
+target_link_libraries(debug_section_test PRIVATE fetor_frontend fetor_analysis fetor_backend fetor_inspector)
 add_test(NAME debug_section COMMAND debug_section_test)
 
 add_executable(inspector_test inspector.cpp)
 target_link_libraries(inspector_test PRIVATE fetor_inspector)
 add_test(NAME inspector COMMAND inspector_test)
 set_tests_properties(inspector PROPERTIES TIMEOUT 20)
+
+add_executable(binary_info_test binary_info.cpp)
+target_link_libraries(binary_info_test PRIVATE fetor_inspector)
+add_test(NAME binary_info COMMAND binary_info_test)
