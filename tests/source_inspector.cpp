@@ -19,9 +19,10 @@ void require(bool condition, const std::string& message) {
     if (!condition) throw std::runtime_error(message);
 }
 
-int backend() {
+int backend(bool hold = false, bool input = false) {
     std::uint32_t pc = 0, fp = 0;
     std::uint64_t x = 0;
+    unsigned readBytes = 0;
     std::vector<std::pair<std::uint32_t, bool>> points;
     bool finished = false;
     const auto step = [&]() {
@@ -37,6 +38,11 @@ int backend() {
                 pc = 12;
                 break;
             case 12:
+                if (input && readBytes < 2) {
+                    ++readBytes;
+                    break;
+                }
+                readBytes = 0;
                 pc = 22;
                 x = 20;
                 break;
@@ -91,11 +97,12 @@ int backend() {
             return 0;
         }
         if (command == "-data-list-register-names")
-            done(",register-names=[\"PC\",\"FP\"]");
+            done(",register-names=[\"PC\",\"FP\",\"ILEN\"]");
         else if (command == "-data-list-register-values x")
             done(",register-values=[{number=\"0\",value=\"" +
                  Machine::address(pc) + "\"},{number=\"1\",value=\"" +
-                 Machine::address(fp) + "\"}]");
+                 Machine::address(fp) + "\"},{number=\"2\",value=\"" +
+                 std::to_string(readBytes) + "\"}]");
         else if (command.rfind("-break-insert ", 0) == 0) {
             const auto address = static_cast<std::uint32_t>(
                 Machine::integer(command.substr(14)));
@@ -192,6 +199,13 @@ int backend() {
             done(",memory=[{begin=\"" + address + "\",end=\"" +
                  Machine::address(static_cast<std::uint32_t>(begin + size)) +
                  "\",contents=\"" + bytes.str() + "\"}]");
+        } else if (command == "-exec-interrupt") {
+            pc = 12;
+            fp = 8;
+            done();
+            std::cout << "*stopped,reason=\"signal-received\",signal-name="
+                         "\"SIGTRAP\",frame={addr=\"0xc\"}\n(gdb)\n"
+                      << std::flush;
         } else if (command == "-exec-run" || command == "-exec-continue" ||
                    command == "-exec-next-instruction") {
             if (command == "-exec-run") {
@@ -200,6 +214,7 @@ int backend() {
                 x = 0;
             }
             std::cout << token << "^running\n(gdb)\n" << std::flush;
+            if (hold && command == "-exec-run") continue;
             if (command == "-exec-next-instruction")
                 step();
             else {
@@ -378,24 +393,58 @@ void checkValueViews(const std::string& executable) {
     source.stepOut();
     require(machine.finished(), "Step out of main must finish the program");
 }
+
+void checkRestartableInput(const std::string& executable) {
+    const auto debug = symbols();
+    std::ostringstream output;
+    Session session({executable, "--fake-input"}, std::chrono::seconds(3),
+                    output);
+    Machine machine(session);
+    SourceDebugger source(machine, debug, FETOR_TEST_ROOT);
+    source.start();
+    source.next();
+    require(source.current().pc == 22 &&
+                source.inspectVariables(source.current(), false)[0].word == 20,
+            "A source step must finish a restarted input instruction");
+}
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc == 2 && std::string(argv[1]) == "--fake") return backend();
+    if (argc == 2 && (std::string(argv[1]) == "--fake" ||
+                      std::string(argv[1]) == "--fake-hold" ||
+                      std::string(argv[1]) == "--fake-input"))
+        return backend(std::string(argv[1]) == "--fake-hold",
+                       std::string(argv[1]) == "--fake-input");
     try {
         const auto executable = std::filesystem::absolute(argv[0]).u8string();
-        if (argc == 2 && std::string(argv[1]) == "--ide-fake") {
+        if (argc == 2 && (std::string(argv[1]) == "--ide-fake" ||
+                          std::string(argv[1]) == "--ide-fake-hold")) {
             IdeOutput events(std::cout);
-            Session session({executable, "--fake"}, std::chrono::seconds(3),
-                            events);
+            Session session({executable, std::string(argv[1]) == "--ide-fake"
+                                             ? "--fake"
+                                             : "--fake-hold"},
+                            std::chrono::seconds(3), events);
             events.flush();
-            ide(session, std::cin, std::cout, symbols(), FETOR_TEST_ROOT);
+            auto debug = symbols();
+            auto& main = debug.functions[0];
+            main.frameBytes = 112;
+            main.locals.push_back({1, "matrix", {"int", {2}}, 72, main.source});
+            main.locals.push_back(
+                {2, "nested", {"int", {1, 1}}, 80, main.source});
+            main.locals.push_back({3, "huge", {"ulong", {}}, 16, main.source});
+            for (auto& expression : main.expressions)
+                expression.visible.insert(expression.visible.end(), {1, 2, 3});
+            for (auto& instruction : debug.instructions)
+                instruction.initialized.insert(instruction.initialized.end(),
+                                               {1, 2, 3});
+            ide(session, std::cin, std::cout, debug, FETOR_TEST_ROOT);
             return 0;
         }
         checkValues(executable);
         checkShadow(executable);
         checkTemporaryPoints(executable);
         checkValueViews(executable);
+        checkRestartableInput(executable);
         const auto debug = symbols();
         std::ostringstream output;
         Session session(

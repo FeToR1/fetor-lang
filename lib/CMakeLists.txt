@@ -28,3 +28,5 @@ add_library(fetor_inspector STATIC
     inspector/ide.cpp
 )
 target_include_directories(fetor_inspector PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/inspector")
+find_package(Threads REQUIRED)
+target_link_libraries(fetor_inspector PUBLIC Threads::Threads)

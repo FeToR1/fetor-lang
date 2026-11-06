@@ -28,7 +28,7 @@ Session::~Session() {
 
 mi::Record Session::receive(Clock::time_point deadline) {
     while (Clock::now() < deadline) {
-        if (interruptRequested_.exchange(false) && running_)
+        if (running_ && interruptRequested_.exchange(false))
             process_.write("0-exec-interrupt");
         const auto remaining =
             std::chrono::duration_cast<std::chrono::milliseconds>(deadline -

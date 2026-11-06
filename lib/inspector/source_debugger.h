@@ -12,6 +12,7 @@ struct Frame {
     const DebugFunction* function = nullptr;
     const DebugInstruction* instruction = nullptr;
     std::uint32_t pc = 0, fp = 0;
+    bool instructionPending = false;
 };
 struct InspectedVariable {
     const DebugVariable* variable;

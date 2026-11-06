@@ -85,6 +85,11 @@ Frame SourceDebugger::current() {
     Frame result;
     result.pc = static_cast<std::uint32_t>(registers.at("PC"));
     result.fp = static_cast<std::uint32_t>(registers.at("FP"));
+    // readline can consume one byte without advancing PC. ILEN is its
+    // restart state; this is still the same unfinished source operation.
+    const auto pending = registers.find("ILEN");
+    result.instructionPending =
+        pending != registers.end() && pending->second != 0;
     result.function = info_.functionAt(result.pc);
     result.instruction = info_.instructionAt(result.pc);
     return result;
@@ -246,13 +251,18 @@ void SourceDebugger::next() {
                    (point.fp == original.fp &&
                     (point.function != original.function ||
                      !point.instruction ||
-                     point.instruction->expression != id || point.pc == entry));
+                     point.instruction->expression != id ||
+                     (point.pc == entry && !point.instructionPending)));
         };
-        if (completed(frame) || existing.count(frame.pc)) return;
+        if (completed(frame) ||
+            (existing.count(frame.pc) && !frame.instructionPending))
+            return;
         machine_.resume();
         if (machine_.finished() || !machine_.trapped()) return;
         frame = current();
-        if (completed(frame) || existing.count(frame.pc)) return;
+        if (completed(frame) ||
+            (existing.count(frame.pc) && !frame.instructionPending))
+            return;
     }
     throw CommandError("Source step limit reached; increase --step-limit");
 }
@@ -264,6 +274,7 @@ void SourceDebugger::stepIn() {
         machine_.step();
         if (machine_.finished() || !machine_.trapped()) return;
         const auto frame = current();
+        if (frame.instructionPending) continue;
         if (!frame.instruction || !frame.instruction->expression) continue;
         const auto entry =
             frame.function->expressions.at(*frame.instruction->expression)

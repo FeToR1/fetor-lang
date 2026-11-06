@@ -95,6 +95,19 @@ class Editor {
         }
         if (machine_.running()) throw CommandError("Program is running");
         if (command == "breakpoints") return breakpoints(words);
+        if (command == "memory") {
+            count(4);
+            if (words[1] != "Data" && words[1] != "Constants" &&
+                words[1] != "Code")
+                throw CommandError("Unknown memory bank");
+            const auto bytes =
+                machine_.memory(words[1], number(words[2]), number(words[3]));
+            std::ostringstream hex;
+            for (const auto byte : bytes)
+                hex << std::hex << std::setw(2) << std::setfill('0')
+                    << unsigned(byte);
+            return jsonString(hex.str());
+        }
         if (command == "stack") {
             count(1);
             frames_ = source_.frames();
@@ -331,7 +344,10 @@ void ide(Session& session, std::istream& input, std::ostream& output,
                        << std::flush;
             }
         }
-        session.close();
+        try {
+            session.close();
+        } catch (...) {
+        }
     });
     std::string line;
     while (std::getline(input, line)) {
