@@ -1,0 +1,40 @@
+Portable.TargetPlatform.Vm GDB-like MI interface
+Breakpoint 0 at 0x16.
+Stopped at 0x16.
+examples/debug/main.fed:4 in main
+> 4 |     x = x + 22;
+PC = 0x16
+SP = 0x30
+FP = 0x08
+HP = 0x10000
+ILEN = 0x0
+RV = 0x0
+IO = 0x0
+pc = 0x16
+sp = 0x30
+fp = 0x08
+hp = 0x10000
+ilen = 0x0
+rv = 0x0
+0x8: 00 00 00 00 00 00 00 14
+0x16  mov64	[ FP 0x00000008 ] , [ FP 0x00000000 ]
+0x20  add64	[ FP 0x00000010 ] , [ FP 0x00000008 ] , ( 0x00000008 )
+0x2f  casti32	[ FP 0x00000018 ] , [ FP 0x00000010 ]
+0x39  mov64	[ FP 0x00000000 ] , [ FP 0x00000018 ]
+Stopped at 0x20.
+examples/debug/main.fed:4 in main
+> 4 |     x = x + 22;
+x = 20
+examples/debug/main.fed:5 in main
+> 5 |     print(x);
+x = 42
+OK.
+Breakpoint 0 at examples/debug/main.fed:6 (0x59).
+OK.
+42
+examples/debug/main.fed:6 in main
+> 6 |     0
+0  0x059  disabled
+OK.
+OK.
+Program finished.

@@ -1,0 +1,6 @@
+breakline 4
+run
+print x
+next
+print x
+continue

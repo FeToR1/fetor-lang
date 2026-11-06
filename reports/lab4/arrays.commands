@@ -1,0 +1,18 @@
+breakline 21
+breakline 23
+run
+args
+locals
+print value
+bt
+continue
+locals
+print value
+deleteline 21
+deleteline 23
+next
+next
+locals
+bt
+breaks
+continue

@@ -1,0 +1,33 @@
+Portable.TargetPlatform.Vm GDB-like MI interface
+Breakpoint 0 at tests/fixtures/lab4.fed:3 (0x3bc).
+Stopped at 0x3bc.
+tests/fixtures/lab4.fed:3 in fact
+> 3 |         1
+tests/fixtures/lab4.fed:3 in fact
+> 3 |         1
+n: int = 1
+#0 main()
+#1 work(a as int, text as string)
+#2 fact(n as int)
+#3 fact(n as int)
+#4 fact(n as int)
+tests/fixtures/lab4.fed:5 in fact
+> 5 |     n * fact(n - 1)
+n: int = 2
+#0 main()
+#1 work(a as int, text as string)
+#2 fact(n as int)
+#3 fact(n as int)
+tests/fixtures/lab4.fed:5 in fact
+> 5 |     n * fact(n - 1)
+n: int = 3
+tests/fixtures/lab4.fed:24 in work
+> 24 |     grid(1, 1) = fact(3);
+a: int = 5
+text: string = "ok"
+grid: int(,) = [[0, 5], [0, 0]]
+nested: int()() = [[0, 7], null]
+value: int = 5
+0  0x03bc  enabled
+trueok[[0, 5], [0, 6]]6
+Program finished.

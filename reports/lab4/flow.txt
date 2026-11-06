@@ -1,0 +1,22 @@
+Portable.TargetPlatform.Vm GDB-like MI interface
+Breakpoint 0 at tests/fixtures/lab4_flow.fed:6 (0x48).
+Breakpoint 1 at tests/fixtures/lab4_flow.fed:6 (0xcb).
+0  0x048  enabled
+1  0x00cb  enabled
+Stopped at 0x48.
+tests/fixtures/lab4_flow.fed:6 in main
+> 6 |         total = total + i; i = i + 1;
+i: int = 0
+total: int = 0
+tests/fixtures/lab4_flow.fed:6 in main
+> 6 |         total = total + i; i = i + 1;
+i: int = 0
+total: int = 0
+tests/fixtures/lab4_flow.fed:5 in main
+> 5 |     while i < 3
+i: int = 1
+total: int = 0
+Removed 2 breakpoint(s).
+No breakpoints.
+false3
+Program finished.
