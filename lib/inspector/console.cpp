@@ -59,26 +59,30 @@ void stopped(const Session& session, std::ostream& output) {
 }
 
 void help(std::ostream& output) {
-    output << "run                     start the program\n"
-              "step                    execute one machine instruction\n"
-              "continue                run until a breakpoint or program exit\n"
-              "interrupt               stop a running program after a timeout\n"
-              "regs                    show registers\n"
-              "mem BANK ADDRESS BYTES  read memory (Code, Constants or Data)\n"
-              "disasm ADDRESS BYTES    show machine instructions\n"
-              "break ADDRESS           set an instruction breakpoint\n"
-              "breaks                  list breakpoints\n"
-              "delete ID               remove a breakpoint\n"
-              "enable ID / disable ID  enable or disable a breakpoint\n"
-              "help / quit             show commands or close the debugger\n"
-              "start                   stop at the first source expression\n"
-              "next / n                execute one source expression\n"
-              "where [LINES]           show current source and context\n"
-              "breakline [FILE:]LINE   set source breakpoints\n"
-              "deleteline [FILE:]LINE  remove source breakpoints\n"
-              "bt                      show callers from main to the current "
-              "function\n"
-              "Numbers may be decimal or hexadecimal (0x...).\n";
+    output
+        << "run                     start the program\n"
+           "step                    execute one machine instruction\n"
+           "continue                run until a breakpoint or program exit\n"
+           "interrupt               stop a running program after a timeout\n"
+           "regs                    show registers\n"
+           "mem BANK ADDRESS BYTES  read memory (Code, Constants or Data)\n"
+           "disasm ADDRESS BYTES    show machine instructions\n"
+           "break ADDRESS           set an instruction breakpoint\n"
+           "breaks                  list breakpoints\n"
+           "delete ID               remove a breakpoint\n"
+           "enable ID / disable ID  enable or disable a breakpoint\n"
+           "help / quit             show commands or close the debugger\n"
+           "start                   stop at the first source expression\n"
+           "next / n                execute one source expression\n"
+           "where [LINES]           show current source and context\n"
+           "breakline [FILE:]LINE   set source breakpoints\n"
+           "deleteline [FILE:]LINE  remove source breakpoints\n"
+           "bt                      show callers from main to the current "
+           "function\n"
+           "locals / args           show local variables or function "
+           "arguments\n"
+           "print NAME              show a visible variable, including arrays\n"
+           "Numbers may be decimal or hexadecimal (0x...).\n";
 }
 
 bool execute(Session& session, const std::vector<std::string>& words,

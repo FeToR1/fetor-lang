@@ -121,12 +121,55 @@ int backend() {
             args >> name >> name >> std::quoted(bank) >> address >> count;
             const auto begin = Machine::integer(address),
                        size = Machine::integer(count);
-            require(bank == "Data" && begin + size <= 65536,
+            require((bank == "Data" || bank == "Constants") &&
+                        begin + size <= 65536,
                     "Unexpected fake memory request");
             std::vector<unsigned char> data(65536);
             data[7] = 6;
             for (unsigned i = 0; i < 8; ++i)
                 data[8 + i] = static_cast<unsigned char>(x >> ((7 - i) * 8));
+            const auto put = [&](std::size_t address, std::uint64_t word,
+                                 unsigned bytes = 8) {
+                for (unsigned i = 0; i < bytes; ++i)
+                    data[address + i] = static_cast<unsigned char>(
+                        word >> ((bytes - 1 - i) * 8));
+            };
+            put(16, 1);
+            put(24, 0xffffffffffffffffULL);
+            put(32, 0xfffffffffffffffbULL);
+            put(40, (std::uint64_t{0x80000400} << 32) | 3);
+            put(48, 0x416);
+            put(56, 255);
+            put(64, 0xffffffff80000000ULL);
+            put(72, 0xffffffff);
+            put(80, 2048);
+            put(88, 2304);
+            put(96, (std::uint64_t{16} << 32) | 2);
+            put(104, 65000);
+            put(112, 0xdeadbeef);
+            put(120, 99);
+            data[1024] = 0xd0;
+            data[1025] = 0xb0;
+            data[1026] = 10;
+            put(2048, 2, 4);
+            put(2052, 4, 4);
+            put(2056, 2, 4);
+            put(2060, 2, 4);
+            for (unsigned i = 0; i < 4; ++i) put(2064 + i * 8, i + 1);
+            put(2304, 1, 4);
+            put(2308, 2, 4);
+            put(2312, 2, 4);
+            put(2316, 2400);
+            put(2400, 1, 4);
+            put(2404, 2, 4);
+            put(2408, 2, 4);
+            put(2412, 7);
+            put(2420, 8);
+            if (bank == "Constants") {
+                data.assign(65536, 0);
+                data[16] = 'o';
+                data[17] = 'k';
+            }
             std::ostringstream bytes;
             for (auto i = begin; i < begin + size; ++i)
                 bytes << std::hex << std::setfill('0') << std::setw(2)
@@ -205,17 +248,79 @@ DebugInfo symbols() {
     }
     return result;
 }
+
+void checkValues(const std::string& executable) {
+    auto debug = symbols();
+    const std::vector<std::pair<std::string, DebugType>> values = {
+        {"truth", {"bool", {}}},     {"huge", {"ulong", {}}},
+        {"negative", {"long", {}}},  {"text", {"string", {}}},
+        {"letter", {"char", {}}},    {"narrow", {"byte", {}}},
+        {"minint", {"int", {}}},     {"maxuint", {"uint", {}}},
+        {"matrix", {"int", {2}}},    {"nested", {"int", {1, 1}}},
+        {"literal", {"string", {}}}, {"bad", {"int", {1}}},
+        {"pending", {"int", {}}}};
+    auto& main = debug.functions[0];
+    main.frameBytes = 112;
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        const auto id = static_cast<std::uint32_t>(i + 1);
+        main.locals.push_back({id, values[i].first, values[i].second,
+                               static_cast<std::int32_t>((i + 1) * 8),
+                               main.source});
+        for (auto& expression : main.expressions)
+            expression.visible.push_back(id);
+        if (values[i].first != "pending")
+            for (auto& instruction : debug.instructions)
+                instruction.initialized.push_back(id);
+    }
+    std::ostringstream output;
+    Session session({executable, "--fake"}, std::chrono::seconds(3), output);
+    std::istringstream commands(
+        "start\nprint x\nnext\nlocals\nargs\nprint missing\nquit\n");
+    console(session, commands, output, false, &debug, FETOR_TEST_ROOT);
+    const auto text = output.str();
+    for (const auto* expected :
+         {"x = <may be uninitialized>", "x: int = 20", "truth: bool = true",
+          "huge: ulong = 18446744073709551615", "negative: long = -5",
+          "text: string = \"\xd0\xb0\\n\"", "letter: char = '\xd0\x96'",
+          "narrow: byte = 255", "minint: int = -2147483648",
+          "maxuint: uint = 4294967295", "matrix: int(,) = [[1, 2], [3, 4]]",
+          "nested: int()() = [[7, 8], null]", "literal: string = \"ok\"",
+          "bad: int() = <unavailable:", "pending: int = <may be uninitialized>",
+          "No parameters.", "Variable is not visible: missing"})
+        require(text.find(expected) != std::string::npos,
+                std::string("Missing value: ") + expected + "\n" + text);
+}
+
+void checkShadow(const std::string& executable) {
+    auto debug = symbols();
+    debug.functions[0].locals.push_back(
+        {99, "x", {"int", {}}, 112, {"examples/debug/main.fed", 4, 0}});
+    debug.functions[0].expressions[1].visible = {99};
+    for (auto& instruction : debug.instructions)
+        if (instruction.expression == 1) instruction.initialized.push_back(99);
+    std::ostringstream output;
+    Session session({executable, "--fake"}, std::chrono::seconds(3), output);
+    std::istringstream commands("start\nnext\nprint x\nnext\nprint x\nquit\n");
+    console(session, commands, output, false, &debug, FETOR_TEST_ROOT);
+    require(output.str().find("x = 99") != std::string::npos &&
+                output.str().find("x = 42") != std::string::npos,
+            "Shadowed variables must resolve through lexical binding IDs");
+}
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--fake") return backend();
     try {
+        const auto executable = std::filesystem::absolute(argv[0]).u8string();
+        checkValues(executable);
+        checkShadow(executable);
         const auto debug = symbols();
         std::ostringstream output;
         Session session(
             {std::filesystem::absolute(argv[0]).u8string(), "--fake"},
             std::chrono::seconds(3), output);
         std::istringstream commands(
+            "\xef\xbb\xbf"
             "start\nwhere 0\nbt\nnext\nbreakline 5\nnext\nbreaks\ndeleteline "
             "5\nbreaks\nnext\nnext\n");
         console(session, commands, output, false, &debug, FETOR_TEST_ROOT);

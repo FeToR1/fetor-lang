@@ -21,6 +21,7 @@ add_library(fetor_inspector STATIC
     inspector/debug_info.cpp
     inspector/machine.cpp
     inspector/source_debugger.cpp
+    inspector/values.cpp
     inspector/child_process.cpp
     inspector/session.cpp
     inspector/console.cpp

@@ -242,7 +242,8 @@ bool SourceDebugger::execute(const std::vector<std::string>& words,
     const auto& command = words[0];
     if (command != "start" && command != "next" && command != "n" &&
         command != "where" && command != "breakline" &&
-        command != "deleteline" && command != "bt")
+        command != "deleteline" && command != "bt" && command != "locals" &&
+        command != "args" && command != "print")
         return false;
     const auto count = [&](std::size_t expected) {
         if (words.size() != expected)
@@ -293,6 +294,10 @@ bool SourceDebugger::execute(const std::vector<std::string>& words,
             for (const auto id : ids) machine_.removeBreakpoint(id);
             output << "Removed " << ids.size() << " breakpoint(s).\n";
         }
+    } else if (command == "locals" || command == "args" || command == "print") {
+        count(command == "print" ? 2 : 1);
+        variables(output, command == "args",
+                  command == "print" ? words[1] : "");
     } else if (command == "bt") {
         count(1);
         const auto stack = frames();
