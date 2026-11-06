@@ -1,19 +1,7 @@
-function helper(a as int, b as int) as int
-    dim value as int
-    value = a + b;
-    if a > 0 then
-        dim value as bool
-        value = false;
-        print(value, false);
-    end if
-    value
-end function
-
 function main() as int
-    dim items as int(,)
-    dim pending as long()(,)
-    items = array(2, 3);
-    items(1, 2) = helper(20, 22);
-    print(items(1, 2));
+    dim x as int
+    x = 20;
+    x = x + 22;
+    print(x);
     0
 end function

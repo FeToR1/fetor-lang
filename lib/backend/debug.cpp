@@ -2,17 +2,14 @@
 
 #include <iomanip>
 #include <limits>
-#include <optional>
 #include <ostream>
 #include <stdexcept>
-#include <unordered_map>
-#include <vector>
 
 #include "fetor/ir.h"
 
 namespace fetor::vm::detail {
 namespace {
-constexpr std::uint32_t formatVersion = 1;
+constexpr std::uint32_t formatVersion = 2;
 constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
 
 class Writer {
@@ -84,47 +81,10 @@ class Writer {
     std::ostream& output_;
 };
 
-std::vector<std::optional<std::size_t>> owners(const Program& program) {
-    std::unordered_map<std::string, std::size_t> labels;
-    for (std::size_t i = 0; i < program.code.size(); ++i)
-        if (!labels.emplace(program.code[i].name, i).second)
-            throw std::invalid_argument(
-                "Duplicate code label in debug information");
-    const auto position = [&](const CodeLabel& label) {
-        const auto found = labels.find(label.name);
-        if (found == labels.end())
-            throw std::invalid_argument("Missing debug code label: " +
-                                        label.name);
-        return found->second;
-    };
-    std::vector<std::optional<std::size_t>> result(program.code.size());
-    for (std::size_t i = 0; i < program.debug.functions.size(); ++i) {
-        const auto& function = program.debug.functions[i];
-        const auto first = position(function.entry),
-                   end = position(function.end);
-        if (first >= end)
-            throw std::invalid_argument(
-                "Invalid function range in debug information");
-        for (const auto& expression : function.expressions) {
-            const auto entry = position(expression.entry);
-            if (entry < first || entry >= end)
-                throw std::invalid_argument(
-                    "Expression entry is outside its function");
-        }
-        for (auto fragment = first; fragment < end; ++fragment) {
-            if (result[fragment])
-                throw std::invalid_argument(
-                    "Overlapping debug function ranges");
-            result[fragment] = i;
-        }
-    }
-    return result;
-}
 }  // namespace
 
 void writeDebugSection(const Program& program, std::ostream& output) {
     if (program.debug.functions.empty()) return;
-    const auto functions = owners(program);
     std::size_t count = 0;
     for (const auto& fragment : program.code)
         count += fragment.instructions.size();
@@ -137,21 +97,14 @@ void writeDebugSection(const Program& program, std::ostream& output) {
     for (const auto& function : program.debug.functions)
         writer.function(function);
     std::size_t index = 0;
-    for (std::size_t fragment = 0; fragment < program.code.size(); ++fragment)
-        for (const auto& instruction : program.code[fragment].instructions) {
-            const auto owner = functions[fragment];
-            if (instruction.expression &&
-                (!owner ||
-                 *instruction.expression >=
-                     program.debug.functions[*owner].expressions.size()))
-                throw std::invalid_argument(
-                    "Invalid instruction expression ID");
+    for (const auto& fragment : program.code)
+        for (const auto& instruction : fragment.instructions) {
             writer.label({instructionLabel(index)});
-            writer.label({instructionLabel(++index)});
-            writer.word(owner ? *owner : absent);
+            writer.label({instructionLabel(index + 1)});
             writer.word(instruction.expression ? *instruction.expression
                                                : absent);
             writer.origin(instruction.origin);
+            ++index;
         }
 }
 }  // namespace fetor::vm::detail

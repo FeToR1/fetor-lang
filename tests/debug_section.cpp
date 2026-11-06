@@ -159,7 +159,7 @@ void checkSection(bool optimized) {
     writeAssembly(program, output);
     const auto payload = assembleMetadata(program, output.str());
     Reader reader(payload.bytes);
-    require(reader.bytes(8) == "FETORDBG" && reader.word() == 1 &&
+    require(reader.bytes(8) == "FETORDBG" && reader.word() == 2 &&
                 reader.word() == program.debug.functions.size(),
             "Debug section must identify its format and function count");
     const auto instructionCount = reader.word();
@@ -190,22 +190,14 @@ void checkSection(bool optimized) {
     std::uint32_t pc = 0, count = 0;
     for (const auto& fragment : program.code)
         for (const auto& instruction : fragment.instructions) {
-            std::uint32_t owner = absent;
-            for (std::size_t i = 0; i < program.debug.functions.size(); ++i) {
-                const auto& function = program.debug.functions[i];
-                if (payload.labels.at(function.entry.name) <= pc &&
-                    pc < payload.labels.at(function.end.name))
-                    owner = static_cast<std::uint32_t>(i);
-            }
             const auto begin = pc;
             pc += instructionSize(instruction);
-            require(reader.word() == begin && reader.word() == pc &&
-                        reader.word() == owner &&
-                        reader.word() == (instruction.expression
-                                              ? *instruction.expression
-                                              : absent),
-                    "Instruction records must retain exact PC ranges, owners "
-                    "and groups");
+            require(
+                reader.word() == begin && reader.word() == pc &&
+                    reader.word() == (instruction.expression
+                                          ? *instruction.expression
+                                          : absent),
+                "Instruction records must retain exact PC ranges and groups");
             reader.origin(instruction.origin);
             ++count;
         }
@@ -220,22 +212,14 @@ void checkSection(bool optimized) {
         "Debug serialization must not depend on destination stream formatting");
 }
 
-void checkInvalidMetadata() {
+void checkFieldLimit() {
+    if (sizeof(std::size_t) <= sizeof(std::uint32_t)) return;
     auto program = compile(true);
-    program.code.front().instructions.front().expression = 0;
+    program.debug.functions[0].origin.location.line =
+        static_cast<std::size_t>(std::uint64_t{1} << 32);
     std::ostringstream output;
     output << "unchanged";
     bool rejected = false;
-    try {
-        writeAssembly(program, output);
-    } catch (const std::invalid_argument&) {
-        rejected = true;
-    }
-    require(rejected && output.str() == "unchanged",
-            "Invalid metadata must not produce a partial listing");
-    program = compile(true);
-    program.debug.functions[0].origin.location.line = std::uint64_t{1} << 32;
-    rejected = false;
     try {
         writeAssembly(program, output);
     } catch (const std::overflow_error&) {
@@ -250,7 +234,7 @@ int main() {
     try {
         checkSection(false);
         checkSection(true);
-        checkInvalidMetadata();
+        checkFieldLimit();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
