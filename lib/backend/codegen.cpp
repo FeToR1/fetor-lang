@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <limits>
 #include <optional>
+#include <set>
 #include <unordered_map>
 #include <utility>
 
@@ -70,6 +71,8 @@ class Lowerer {
         locals_.clear();
         frameBytes_ = 0;
         nextLabel_ = 0;
+        initialized_ = {graph_->parameterIds.begin(),
+                        graph_->parameterIds.end()};
         const auto count = function.parameters.size();
         if (count > (vm::bankSize - vm::frameHeaderSize) / vm::wordSize)
             fail(function.location, "Function parameters exceed the Data bank");
@@ -99,12 +102,16 @@ class Lowerer {
         jump(graph_->entry);
         for (BlockId id = 0; id < graph_->blocks.size(); ++id) {
             begin(label(id));
+            initialized_ = graph_->blocks[id].initialized;
+            initialized_.insert(graph_->parameterIds.begin(),
+                                graph_->parameterIds.end());
             const auto location = expressionLocation(graph_->blocks[id]);
             if (location) {
                 currentExpression_ = debug.expressions.size();
                 currentExpressionOrigin_ = *location;
-                debug.expressions.push_back(
-                    {{graph_->sourceName, *location}, label(id)});
+                debug.expressions.push_back({{graph_->sourceName, *location},
+                                             label(id),
+                                             graph_->blocks[id].visible});
             }
             std::visit([&](const auto& node) { lower(node); },
                        graph_->blocks[id].terminator);
@@ -128,6 +135,7 @@ class Lowerer {
     std::size_t nextLabel_ = 0;
     std::optional<vm::ExpressionId> currentExpression_;
     SourceLocation currentExpressionOrigin_;
+    std::set<LocalId> initialized_;
 
     static vm::CodeLabel entryLabel(const std::string& name) {
         return {name + "_entry"};
@@ -176,7 +184,8 @@ class Lowerer {
         program_.code.back().instructions.push_back(
             {std::move(instruction),
              {graph_->sourceName, location},
-             currentExpression_});
+             currentExpression_,
+             {initialized_.begin(), initialized_.end()}});
     }
     vm::FrameSlot temporary(SourceLocation location) {
         // Only representation limits belong here. Target capacity is checked
@@ -217,7 +226,10 @@ class Lowerer {
                              {graph_->sourceName, declaration.location}});
         }
     }
-    void lower(const LocalDeclaration&) {}
+    void lower(const LocalDeclaration& declaration) {
+        for (const auto& local : declaration.variables)
+            initialized_.erase(local.id);
+    }
     void lower(const OpPtr& operation) { lower(*operation); }
     void lower(const PrintValue& print) {
         const auto& operation = *print.value;
@@ -318,7 +330,9 @@ class Lowerer {
         const auto done = freshLabel();
         auto value = lower(*chain.first);
         emit(vm::Move64{result, std::move(value)}, location);
+        std::vector<std::set<LocalId>> skipped;
         chain.forEachTail([&](const Op& operand) {
+            skipped.push_back(initialized_);
             if (chain.operation == BinaryOperator::And) {
                 const auto next = freshLabel();
                 emit(vm::JumpIfNonzero{result, next}, location);
@@ -330,6 +344,12 @@ class Lowerer {
             auto right = lower(operand);
             emit(vm::Move64{result, std::move(right)}, location);
         });
+        for (const auto& path : skipped)
+            for (auto id = initialized_.begin(); id != initialized_.end();)
+                if (!path.count(*id))
+                    id = initialized_.erase(id);
+                else
+                    ++id;
         begin(done);
         return result;
     }
@@ -393,6 +413,8 @@ class Lowerer {
                        },
                        assignment.target);
         emit(vm::Move64{std::move(target), value}, operation.location);
+        if (const auto* local = std::get_if<LocalBinding>(&assignment.target))
+            initialized_.insert(local->id);
         return value;
     }
     vm::Operand lower(const CallOp& call, const Op& operation) {

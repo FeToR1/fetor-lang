@@ -65,7 +65,7 @@ class TypeChecker : public Visitor {
     TypeChecker(const Function& function, const std::string& sourceName,
                 const Functions& functions, ExpressionTypes& types,
                 DeclarationBindings& declarations,
-                IntegerConversions& conversions,
+                IntegerConversions& conversions, VisibleBindings& visible,
                 std::vector<AnalysisError>& errors)
         : function_(function),
           sourceName_(sourceName),
@@ -73,6 +73,7 @@ class TypeChecker : public Visitor {
           types_(types),
           declarations_(declarations),
           conversions_(conversions),
+          visible_(visible),
           errors_(errors) {}
 
     std::vector<LocalId> check() {
@@ -153,6 +154,7 @@ class TypeChecker : public Visitor {
     ExpressionTypes& types_;
     DeclarationBindings& declarations_;
     IntegerConversions& conversions_;
+    VisibleBindings& visible_;
     std::vector<AnalysisError>& errors_;
     struct Binding {
         Value value;
@@ -164,7 +166,17 @@ class TypeChecker : public Visitor {
     std::unordered_map<const Expression*, const char*> contextual_;
 
     void checkStatements(const Block& block) {
-        for (const auto& statement : block.statements) statement->accept(*this);
+        for (const auto& statement : block.statements) {
+            if (!dynamic_cast<const Declaration*>(statement.get())) {
+                auto& visible = visible_[statement.get()];
+                for (const auto& [name, bindings] : locals_)
+                    visible.push_back(std::get<Value::Variable>(
+                                          bindings.back().value.category)
+                                          .id);
+                std::sort(visible.begin(), visible.end());
+            }
+            statement->accept(*this);
+        }
     }
     bool declareLocal(const std::string& name, Value value) {
         auto& bindings = locals_[name];
@@ -480,7 +492,8 @@ TypeInfo checkTypes(const std::vector<SourceFile>& files,
             const auto errorsBefore = errors.size();
             result.parameterIds[function.get()] =
                 TypeChecker(*function, file.name, functions, result.expressions,
-                            result.declarations, result.conversions, errors)
+                            result.declarations, result.conversions,
+                            result.visible, errors)
                     .check();
             if (errors.size() != errorsBefore ||
                 functions.at(function->name).invalid)

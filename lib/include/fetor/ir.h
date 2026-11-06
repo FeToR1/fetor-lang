@@ -177,6 +177,8 @@ struct Instruction {
     InstructionData data;
     SourceOrigin origin;
     std::optional<ExpressionId> expression;
+    std::vector<std::size_t> initialized;  // Definitely initialized LocalIds
+                                           // before this instruction.
 };
 
 // An ordered, labeled fragment, not necessarily a basic block. Fallthrough
@@ -208,6 +210,8 @@ struct VariableDebugInfo {
 struct ExpressionDebugInfo {
     SourceOrigin origin;
     CodeLabel entry;  // Can label an empty fragment if no code survives.
+    std::vector<std::size_t>
+        visible;  // Nearest lexical bindings, including parameters.
 };
 struct FunctionDebugInfo {
     std::string name;

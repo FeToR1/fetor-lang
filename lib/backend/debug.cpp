@@ -9,7 +9,7 @@
 
 namespace fetor::vm::detail {
 namespace {
-constexpr std::uint32_t formatVersion = 2;
+constexpr std::uint32_t formatVersion = 3;
 constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
 
 class Writer {
@@ -59,6 +59,10 @@ class Writer {
         word(static_cast<std::uint32_t>(value.slot.offset));
         origin(value.origin);
     }
+    void ids(const std::vector<std::size_t>& values) {
+        word(values.size());
+        for (const auto value : values) word(value);
+    }
     void function(const FunctionDebugInfo& value) {
         text(value.name);
         type(value.returnType);
@@ -74,6 +78,7 @@ class Writer {
         for (const auto& expression : value.expressions) {
             origin(expression.origin);
             label(expression.entry);
+            ids(expression.visible);
         }
     }
 
@@ -104,6 +109,7 @@ void writeDebugSection(const Program& program, std::ostream& output) {
             writer.word(instruction.expression ? *instruction.expression
                                                : absent);
             writer.origin(instruction.origin);
+            writer.ids(instruction.initialized);
             ++index;
         }
 }

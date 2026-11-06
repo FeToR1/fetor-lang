@@ -364,6 +364,64 @@ void checkEmptyExpression() {
                 require(*instruction.expression == 1,
                         "The next expression must keep its ID after cleanup");
 }
+
+void checkBindings() {
+    const auto program = compile(false);
+    const auto& helper = function(program, "helper");
+    const auto& inner = local(helper, "long");
+    const auto outer = helper.parameters[0].id;
+    const auto contains = [](const auto& ids, auto id) {
+        return std::find(ids.begin(), ids.end(), id) != ids.end();
+    };
+    bool inside = false, outside = false, beforeStore = false,
+         afterStore = false;
+    for (const auto& expression : helper.expressions) {
+        if (expression.origin.location.line == 5)
+            inside = contains(expression.visible, inner.id) &&
+                     !contains(expression.visible, outer);
+        if (expression.origin.location.line == 11)
+            outside = contains(expression.visible, outer) &&
+                      !contains(expression.visible, inner.id);
+    }
+    for (const auto& fragment : program.code)
+        for (const auto& instruction : fragment.instructions) {
+            if (instruction.origin.sourceName != "helper.fed") continue;
+            if (const auto* move = std::get_if<Move64>(&instruction.data)) {
+                const auto* target = std::get_if<FrameSlot>(&move->target);
+                if (instruction.origin.location.line == 4 && target &&
+                    target->offset == inner.slot.offset)
+                    beforeStore = !contains(instruction.initialized, inner.id);
+            }
+            if (instruction.origin.location.line == 5)
+                afterStore = contains(instruction.initialized, inner.id);
+        }
+    require(
+        inside && outside && beforeStore && afterStore,
+        "Debug bindings must respect lexical shadowing and completed stores");
+
+    auto parsed = fetor::parse(
+        "function main() as int\ndim x as int\nfalse and ((x = 3) > "
+        "0);\n0\nend function");
+    std::vector<fetor::SourceFile> files;
+    files.push_back({"short.fed", std::move(parsed.tree)});
+    auto result = fetor::generate(fetor::analyze(std::move(files)), false);
+    require(std::holds_alternative<Program>(result),
+            "Cannot compile short-circuit metadata fixture");
+    const auto& image = std::get<Program>(result);
+    const auto id = function(image, "main").locals[0].id;
+    bool joined = false;
+    for (const auto& fragment : image.code)
+        for (const auto& instruction : fragment.instructions)
+            if (instruction.origin.location.line == 3)
+                if (const auto* jump = std::get_if<Jump>(&instruction.data);
+                    jump && jump->target.name.rfind("main_b", 0) == 0) {
+                    joined = true;
+                    require(!contains(instruction.initialized, id),
+                            "A skipped RHS must not initialize its variable at "
+                            "the join");
+                }
+    require(joined, "Missing short-circuit join");
+}
 }  // namespace
 
 int main() {
@@ -373,6 +431,7 @@ int main() {
         checkExpressions(false);
         checkExpressions(true);
         checkEmptyExpression();
+        checkBindings();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

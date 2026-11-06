@@ -54,6 +54,9 @@ struct BasicBlock {
     // Return evaluates a result and has no successor; Exit is valueless
     // fallthrough.
     std::variant<Exit, Execute, Jump, Branch, Return> terminator;
+    std::vector<LocalId>
+        visible;  // Nearest lexical bindings before this statement.
+    std::set<LocalId> initialized;  // Definitely initialized at block entry.
 };
 
 struct FunctionCFG {

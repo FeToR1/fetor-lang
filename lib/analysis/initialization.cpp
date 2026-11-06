@@ -41,7 +41,7 @@ class InitializationChecker {
                           std::vector<AnalysisError>& errors)
         : graph_(graph), errors_(errors), predecessors_(graph.blocks.size()) {}
 
-    void check() {
+    std::vector<State> check() {
         parameters_.insert(graph_.parameterIds.begin(),
                            graph_.parameterIds.end());
         universe_ = parameters_;
@@ -69,6 +69,9 @@ class InitializationChecker {
         // Report only after the must-analysis reaches its fixed point.
         reporting_ = true;
         for (const auto id : reachable) transfer(id, input(id));
+        std::vector<State> result(graph_.blocks.size());
+        for (const auto id : reachable) result[id] = input(id);
+        return result;
     }
 
    private:
@@ -236,9 +239,9 @@ class InitializationChecker {
 
 }  // namespace
 
-void checkInitialization(const FunctionCFG& graph,
-                         std::vector<AnalysisError>& errors) {
-    InitializationChecker(graph, errors).check();
+std::vector<std::set<LocalId>> checkInitialization(
+    const FunctionCFG& graph, std::vector<AnalysisError>& errors) {
+    return InitializationChecker(graph, errors).check();
 }
 
 }  // namespace fetor::detail

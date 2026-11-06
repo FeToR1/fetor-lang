@@ -128,6 +128,11 @@ class Reader {
                 "Frame displacements must preserve negative parameter offsets");
         origin(expected.origin);
     }
+    void ids(const std::vector<std::size_t>& expected) {
+        require(word() == expected.size(), "Wrong binding count");
+        for (const auto id : expected)
+            require(word() == id, "Wrong binding ID");
+    }
     bool finished() const { return position_ == bytes_.size(); }
 
    private:
@@ -160,7 +165,7 @@ void checkSection(bool optimized) {
     writeAssembly(program, output);
     const auto payload = assembleMetadata(program, output.str());
     Reader reader(payload.bytes);
-    require(reader.bytes(8) == "FETORDBG" && reader.word() == 2 &&
+    require(reader.bytes(8) == "FETORDBG" && reader.word() == 3 &&
                 reader.word() == program.debug.functions.size(),
             "Debug section must identify its format and function count");
     const auto instructionCount = reader.word();
@@ -185,6 +190,7 @@ void checkSection(bool optimized) {
             require(
                 reader.word() == payload.labels.at(expression.entry.name),
                 "Expression entries must resolve through emitted code labels");
+            reader.ids(expression.visible);
         }
     }
     constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
@@ -200,6 +206,7 @@ void checkSection(bool optimized) {
                                           : absent),
                 "Instruction records must retain exact PC ranges and groups");
             reader.origin(instruction.origin);
+            reader.ids(instruction.initialized);
             ++count;
         }
     require(instructionCount == count && reader.finished(),
