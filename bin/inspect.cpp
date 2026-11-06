@@ -18,7 +18,8 @@
 namespace {
 const char* usage =
     "Usage: fetor-inspect [--timeout seconds] [--python executable] "
-    "[--bridge vm.py] [--source-root directory] [--step-limit count] "
+    "[--bridge vm.py] [--input file] [--source-root directory] [--step-limit "
+    "count] "
     "[program.ptptb]\n"
     "       fetor-inspect [--timeout seconds] [program.ptptb] --backend "
     "command [args...]\n";
@@ -32,6 +33,7 @@ struct Options {
     std::filesystem::path sourceRoot = std::filesystem::current_path();
     std::size_t stepLimit = 10000;
     bool binarySpecified = false;
+    std::optional<std::filesystem::path> input;
 };
 
 Options parse(int argc, char** argv) {
@@ -48,7 +50,7 @@ Options parse(int argc, char** argv) {
         }
         if (option == "--timeout" || option == "--python" ||
             option == "--bridge" || option == "--source-root" ||
-            option == "--step-limit") {
+            option == "--step-limit" || option == "--input") {
             if (++i == argc)
                 throw std::invalid_argument("Missing value for " + option);
             const std::string value = argv[i];
@@ -58,6 +60,8 @@ Options parse(int argc, char** argv) {
                 result.bridge = std::filesystem::u8path(value);
             else if (option == "--source-root")
                 result.sourceRoot = std::filesystem::u8path(value);
+            else if (option == "--input")
+                result.input = std::filesystem::u8path(value);
             else if (option == "--step-limit") {
                 std::size_t end = 0;
                 const auto limit = std::stoull(value, &end);
@@ -100,6 +104,9 @@ int main(int argc, char** argv) {
     try {
         auto options = parse(argc, argv);
         std::optional<fetor::inspect::DebugInfo> debug;
+        if (options.input && !options.backend.empty())
+            throw std::invalid_argument(
+                "--input requires the RemoteTasks backend");
         if (!options.backend.empty() && options.binarySpecified)
             debug = fetor::inspect::DebugInfo::load(options.binary);
         if (options.backend.empty()) {
@@ -118,6 +125,13 @@ int main(int argc, char** argv) {
                 options.python, "-B",
                 std::filesystem::absolute(options.bridge).u8string(), "debug",
                 std::filesystem::absolute(options.binary).u8string()};
+            if (options.input) {
+                if (!std::filesystem::is_regular_file(*options.input))
+                    throw std::runtime_error("Input file not found");
+                options.backend.push_back("--input");
+                options.backend.push_back(
+                    std::filesystem::absolute(*options.input).u8string());
+            }
         }
 #ifdef _WIN32
         const bool prompt = _isatty(_fileno(stdin)) != 0;

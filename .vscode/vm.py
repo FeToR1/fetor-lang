@@ -100,9 +100,11 @@ class Remote:
             download.unlink(missing_ok=True)
         return OUT / "current.ptptb"
 
-    def run(self, binary, debug=False):
+    def run(self, binary, debug=False, input_file=None):
         binary = binary.resolve(strict=True)
-        name = "MachineDebugBinaryWithInteractiveInput" if debug else "ExecuteBinaryWithInteractiveInput"
+        name = ("MachineDebugBinary" if debug else "ExecuteBinary") + ("WithInput" if input_file else "WithInteractiveInput")
+        if input_file is not None:
+            input_file = input_file.resolve(strict=True)
         for file in ("last-run-status.log", "last-run-stderr.txt", "last-run-id.txt"):
             (OUT / file).write_text("", "utf-8")
         self.tell("Connecting to RemoteTasks...")
@@ -111,6 +113,8 @@ class Remote:
                 "definitionFile", str(ROOT / "vm/fetor.target.pdsl"), "archName", "Fetor",
                 "binaryFileToRun", str(binary), "codeRamBankName", "Code", "ipRegStorageName", "PC",
                 "finishMnemonicName", "hlt", "stdinRegStName", "IO", "stdoutRegStName", "IO"]
+        if input_file is not None:
+            args += ["inputFile", str(input_file)]
         # Inherit standard streams directly: no relay threads, encoding or buffering.
         process = subprocess.Popen(self.command + args, cwd=ROOT, env=self.env)
         task, failures, started, notice = None, 0, time.monotonic(), 30
@@ -172,9 +176,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("assemble", "run", "debug"))
     parser.add_argument("file", nargs="?", type=Path)
+    parser.add_argument("--input", type=Path, help="Read program input from a file")
     args, extra = parser.parse_known_args(argv)
     if extra and args.action != "debug":
         parser.error("unrecognized arguments: " + " ".join(extra))
+    if args.input is not None and args.action == "assemble":
+        parser.error("--input requires run or debug")
     try:
         if os.name == "nt":
             import ctypes
@@ -185,7 +192,7 @@ def main(argv=None):
         if args.action == "assemble" or file.suffix == ".asm":
             file = remote.assemble(file)
         if args.action != "assemble":
-            remote.run(file, debug=args.action == "debug")
+            remote.run(file, debug=args.action == "debug", input_file=args.input)
         return 0
     except (OSError, ValueError, RuntimeError) as error:
         print(f"\n[FETOR] {error}", file=sys.stderr, flush=True)
