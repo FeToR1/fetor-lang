@@ -31,7 +31,8 @@ class TemporaryBreakpoints {
             for (const auto& point : machine_.breakpoints())
                 if (created_.count(point.address)) ids.push_back(point.id);
             std::sort(ids.rbegin(), ids.rend());
-            for (const auto id : ids) machine_.removeBreakpoint(id);
+            for (const auto id : ids)
+                machine_.removeBreakpoint(id);
             for (const auto& point : machine_.breakpoints())
                 if (reenabled_.count(point.address))
                     machine_.setBreakpointEnabled(point.id, false);
@@ -41,8 +42,9 @@ class TemporaryBreakpoints {
     void add(std::uint32_t address) {
         if (!addresses_.insert(address).second) return;
         const auto existing = std::find_if(
-            original_.begin(), original_.end(),
-            [&](const auto& point) { return point.address == address; });
+            original_.begin(), original_.end(), [&](const auto& point) {
+                return point.address == address;
+            });
         if (existing == original_.end()) {
             machine_.addBreakpoint(address);
             created_.insert(address);
@@ -85,11 +87,6 @@ Frame SourceDebugger::current() {
     Frame result;
     result.pc = static_cast<std::uint32_t>(registers.at("PC"));
     result.fp = static_cast<std::uint32_t>(registers.at("FP"));
-    // readline can consume one byte without advancing PC. ILEN is its
-    // restart state; this is still the same unfinished source operation.
-    const auto pending = registers.find("ILEN");
-    result.instructionPending =
-        pending != registers.end() && pending->second != 0;
     result.function = info_.functionAt(result.pc);
     result.instruction = info_.instructionAt(result.pc);
     return result;
@@ -251,52 +248,15 @@ void SourceDebugger::next() {
                    (point.fp == original.fp &&
                     (point.function != original.function ||
                      !point.instruction ||
-                     point.instruction->expression != id ||
-                     (point.pc == entry && !point.instructionPending)));
+                     point.instruction->expression != id || point.pc == entry));
         };
-        if (completed(frame) ||
-            (existing.count(frame.pc) && !frame.instructionPending))
-            return;
+        if (completed(frame) || existing.count(frame.pc)) return;
         machine_.resume();
         if (machine_.finished() || !machine_.trapped()) return;
         frame = current();
-        if (completed(frame) ||
-            (existing.count(frame.pc) && !frame.instructionPending))
-            return;
+        if (completed(frame) || existing.count(frame.pc)) return;
     }
     throw CommandError("Source step limit reached; increase --step-limit");
-}
-
-void SourceDebugger::stepIn() {
-    if (!machine_.started()) return start();
-    const auto original = current();
-    for (std::size_t step = 0; step < stepLimit_; ++step) {
-        machine_.step();
-        if (machine_.finished() || !machine_.trapped()) return;
-        const auto frame = current();
-        if (frame.instructionPending) continue;
-        if (!frame.instruction || !frame.instruction->expression) continue;
-        const auto entry =
-            frame.function->expressions.at(*frame.instruction->expression)
-                .entry;
-        if (frame.fp != original.fp || frame.function != original.function ||
-            !original.instruction ||
-            frame.instruction->expression != original.instruction->expression ||
-            frame.pc == entry)
-            return;
-    }
-    throw CommandError("Source step limit reached; increase --step-limit");
-}
-
-void SourceDebugger::stepOut() {
-    const auto frame = current();
-    if (frame.fp < 8) throw CommandError("No current source frame");
-    const auto header = machine_.memory("Data", frame.fp - 8, 8);
-    const auto caller =
-        static_cast<std::uint32_t>(Machine::bigEndian(header, 4, 4));
-    TemporaryBreakpoints temporary(machine_, machine_.breakpoints());
-    if (Machine::bigEndian(header, 0, 4)) temporary.add(caller);
-    machine_.resume();
 }
 
 bool SourceDebugger::execute(const std::vector<std::string>& words,

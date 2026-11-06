@@ -53,10 +53,3 @@ target_link_libraries(source_inspector_test PRIVATE fetor_inspector)
 target_compile_definitions(source_inspector_test PRIVATE FETOR_TEST_ROOT="${PROJECT_SOURCE_DIR}")
 add_test(NAME source_inspector COMMAND source_inspector_test)
 set_tests_properties(source_inspector PROPERTIES TIMEOUT 20)
-
-find_program(FETOR_NODE_EXECUTABLE node)
-if(FETOR_NODE_EXECUTABLE)
-    add_test(NAME vscode_debug COMMAND "${FETOR_NODE_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/vscode_debug.js" "$<TARGET_FILE:source_inspector_test>")
-    set_tests_properties(vscode_debug PROPERTIES TIMEOUT 30)
-endif()

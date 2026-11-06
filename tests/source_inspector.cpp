@@ -8,10 +8,8 @@
 
 #include "console.h"
 #include "debug_info.h"
-#include "ide.h"
 #include "machine.h"
 #include "session.h"
-#include "source_debugger.h"
 
 namespace {
 using namespace fetor::inspect;
@@ -19,10 +17,9 @@ void require(bool condition, const std::string& message) {
     if (!condition) throw std::runtime_error(message);
 }
 
-int backend(bool hold = false, bool input = false) {
+int backend() {
     std::uint32_t pc = 0, fp = 0;
     std::uint64_t x = 0;
-    unsigned readBytes = 0;
     std::vector<std::pair<std::uint32_t, bool>> points;
     bool finished = false;
     const auto step = [&]() {
@@ -38,11 +35,6 @@ int backend(bool hold = false, bool input = false) {
                 pc = 12;
                 break;
             case 12:
-                if (input && readBytes < 2) {
-                    ++readBytes;
-                    break;
-                }
-                readBytes = 0;
                 pc = 22;
                 x = 20;
                 break;
@@ -97,12 +89,11 @@ int backend(bool hold = false, bool input = false) {
             return 0;
         }
         if (command == "-data-list-register-names")
-            done(",register-names=[\"PC\",\"FP\",\"ILEN\"]");
+            done(",register-names=[\"PC\",\"FP\"]");
         else if (command == "-data-list-register-values x")
             done(",register-values=[{number=\"0\",value=\"" +
                  Machine::address(pc) + "\"},{number=\"1\",value=\"" +
-                 Machine::address(fp) + "\"},{number=\"2\",value=\"" +
-                 std::to_string(readBytes) + "\"}]");
+                 Machine::address(fp) + "\"}]");
         else if (command.rfind("-break-insert ", 0) == 0) {
             const auto address = static_cast<std::uint32_t>(
                 Machine::integer(command.substr(14)));
@@ -123,18 +114,16 @@ int backend(bool hold = false, bool input = false) {
         } else if (command.rfind("-break-delete ", 0) == 0) {
             const auto id = Machine::integer(command.substr(14));
             if (id >= points.size())
-                throw std::runtime_error(
-                    "Invalid fake breakpoint ID: " + command +
-                    ", size=" + std::to_string(points.size()));
+                throw std::runtime_error("Invalid fake breakpoint ID: " + command +
+                                         ", size=" + std::to_string(points.size()));
             points.erase(points.begin() + id);
             done();
         } else if (command.rfind("-break-enable ", 0) == 0 ||
                    command.rfind("-break-disable ", 0) == 0) {
             const bool enabled = command.rfind("-break-enable ", 0) == 0;
             const auto id = Machine::integer(command.substr(enabled ? 14 : 15));
-            require(id < points.size(),
-                    "Invalid fake breakpoint ID: " + command +
-                        ", size=" + std::to_string(points.size()));
+            require(id < points.size(), "Invalid fake breakpoint ID: " + command +
+                                            ", size=" + std::to_string(points.size()));
             points[id].second = enabled;
             done();
         } else if (command.rfind("-data-read-memory-bytes ", 0) == 0) {
@@ -199,13 +188,6 @@ int backend(bool hold = false, bool input = false) {
             done(",memory=[{begin=\"" + address + "\",end=\"" +
                  Machine::address(static_cast<std::uint32_t>(begin + size)) +
                  "\",contents=\"" + bytes.str() + "\"}]");
-        } else if (command == "-exec-interrupt") {
-            pc = 12;
-            fp = 8;
-            done();
-            std::cout << "*stopped,reason=\"signal-received\",signal-name="
-                         "\"SIGTRAP\",frame={addr=\"0xc\"}\n(gdb)\n"
-                      << std::flush;
         } else if (command == "-exec-run" || command == "-exec-continue" ||
                    command == "-exec-next-instruction") {
             if (command == "-exec-run") {
@@ -214,7 +196,6 @@ int backend(bool hold = false, bool input = false) {
                 x = 0;
             }
             std::cout << token << "^running\n(gdb)\n" << std::flush;
-            if (hold && command == "-exec-run") continue;
             if (command == "-exec-next-instruction")
                 step();
             else {
@@ -352,99 +333,21 @@ void checkTemporaryPoints(const std::string& executable) {
         "breakline 5\nbreaks\nquit\n");
     console(session, commands, output, false, &debug, FETOR_TEST_ROOT);
     const auto text = output.str();
-    require(
-        text.find("0  0x43  disabled") != std::string::npos &&
-            text.find("0  0x43  enabled") != std::string::npos &&
-            text.find("1  0x") == std::string::npos &&
-            text.find("Error:") == std::string::npos,
-        "Temporary points must preserve user points and their state:\n" + text);
-}
-
-void checkValueViews(const std::string& executable) {
-    const auto debug = symbols();
-    std::ostringstream output;
-    Session session({executable, "--fake"}, std::chrono::seconds(3), output);
-    Machine machine(session);
-    SourceDebugger source(machine, debug, FETOR_TEST_ROOT);
-    source.start();
-    require(!source.inspectVariables(source.current(), false)[0].word,
-            "Uninitialized value must not expose frame memory");
-    source.stepIn();
-    require(source.current().pc == 22,
-            "Step in must reach the next expression");
-    auto frame = source.current();
-    frame.fp = 120;
-    require(source.inspectVariables(frame, false)[0].word == 99,
-            "Variables must use the selected frame rather than current FP");
-    const ValueLocation matrix{{"int", {2}}, 2048, {}};
-    const auto rows = source.children(matrix, 0, 10);
-    require(rows.size() == 2 && rows[1].name == "[1]" &&
-                source.formatValue(rows[1].location) == "[3, 4]",
-            "Matrix rows must preserve their shape and memory offset");
-    const auto cells = source.children(rows[1].location, 1, 1);
-    require(cells.size() == 1 && cells[0].name == "[1]" &&
-                source.formatValue(cells[0].location) == "4" &&
-                cells[0].address == 2088,
-            "Array paging must preserve indices and element addresses");
-    const auto nested = source.children({{"int", {1, 1}}, 2304, {}}, 0, 2);
-    require(source.formatValue(nested[0].location) == "[7, 8]" &&
-                source.formatValue(nested[1].location) == "null",
-            "Nested array children must preserve reference types");
-    source.stepOut();
-    require(machine.finished(), "Step out of main must finish the program");
-}
-
-void checkRestartableInput(const std::string& executable) {
-    const auto debug = symbols();
-    std::ostringstream output;
-    Session session({executable, "--fake-input"}, std::chrono::seconds(3),
-                    output);
-    Machine machine(session);
-    SourceDebugger source(machine, debug, FETOR_TEST_ROOT);
-    source.start();
-    source.next();
-    require(source.current().pc == 22 &&
-                source.inspectVariables(source.current(), false)[0].word == 20,
-            "A source step must finish a restarted input instruction");
+    require(text.find("0  0x43  disabled") != std::string::npos &&
+                text.find("0  0x43  enabled") != std::string::npos &&
+                text.find("1  0x") == std::string::npos &&
+                text.find("Error:") == std::string::npos,
+            "Temporary points must preserve user points and their state:\n" + text);
 }
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc == 2 && (std::string(argv[1]) == "--fake" ||
-                      std::string(argv[1]) == "--fake-hold" ||
-                      std::string(argv[1]) == "--fake-input"))
-        return backend(std::string(argv[1]) == "--fake-hold",
-                       std::string(argv[1]) == "--fake-input");
+    if (argc == 2 && std::string(argv[1]) == "--fake") return backend();
     try {
         const auto executable = std::filesystem::absolute(argv[0]).u8string();
-        if (argc == 2 && (std::string(argv[1]) == "--ide-fake" ||
-                          std::string(argv[1]) == "--ide-fake-hold")) {
-            IdeOutput events(std::cout);
-            Session session({executable, std::string(argv[1]) == "--ide-fake"
-                                             ? "--fake"
-                                             : "--fake-hold"},
-                            std::chrono::seconds(3), events);
-            events.flush();
-            auto debug = symbols();
-            auto& main = debug.functions[0];
-            main.frameBytes = 112;
-            main.locals.push_back({1, "matrix", {"int", {2}}, 72, main.source});
-            main.locals.push_back(
-                {2, "nested", {"int", {1, 1}}, 80, main.source});
-            main.locals.push_back({3, "huge", {"ulong", {}}, 16, main.source});
-            for (auto& expression : main.expressions)
-                expression.visible.insert(expression.visible.end(), {1, 2, 3});
-            for (auto& instruction : debug.instructions)
-                instruction.initialized.insert(instruction.initialized.end(),
-                                               {1, 2, 3});
-            ide(session, std::cin, std::cout, debug, FETOR_TEST_ROOT);
-            return 0;
-        }
         checkValues(executable);
         checkShadow(executable);
         checkTemporaryPoints(executable);
-        checkValueViews(executable);
-        checkRestartableInput(executable);
         const auto debug = symbols();
         std::ostringstream output;
         Session session(

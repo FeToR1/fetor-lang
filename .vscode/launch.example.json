@@ -2,22 +2,6 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "FETOR: source",
-            "type": "fetor",
-            "request": "launch",
-            "source": "${file}",
-            "cwd": "${workspaceFolder}",
-            "stopOnEntry": true
-        },
-        {
-            "name": "FETOR: binary",
-            "type": "fetor",
-            "request": "launch",
-            "program": "${workspaceFolder}/build/vm/current.ptptb",
-            "cwd": "${workspaceFolder}",
-            "stopOnEntry": true
-        },
-        {
             "name": "FETOR: VM via RemoteTasks",
             "type": "cppdbg",
             "request": "launch",

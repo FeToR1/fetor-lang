@@ -1,51 +1,14 @@
 {
   "name": "fetor-language",
   "displayName": "FETOR Language",
-  "description": "FETOR syntax highlighting and source debugger with variables, arrays and call stacks.",
-  "version": "0.2.0",
+  "description": "TextMate syntax highlighting and editing configuration for FETOR (.fed).",
+  "version": "0.1.0",
   "publisher": "fetor-local",
   "engines": {
     "vscode": "^1.85.0"
   },
-  "categories": ["Programming Languages", "Debuggers"],
-  "main": "./extension.js",
-  "files": ["extension.js", "debug/*.js", "syntaxes/*.json", "language-configuration.json", "README.md"],
-  "activationEvents": ["onDebugResolve:fetor", "onDebugInitialConfigurations"],
+  "categories": ["Programming Languages"],
   "contributes": {
-    "breakpoints": [{ "language": "fetor" }],
-    "debuggers": [{
-      "type": "fetor",
-      "label": "FETOR",
-      "languages": ["fetor"],
-      "configurationAttributes": {
-        "launch": {
-          "properties": {
-            "source": { "type": "string", "description": "Compile and debug this .fed file." },
-            "sources": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Compile several .fed files together." },
-            "program": { "type": "string", "description": "Prebuilt .ptptb binary, instead of source/sources." },
-            "cwd": { "type": "string", "default": "${workspaceFolder}" },
-            "stopOnEntry": { "type": "boolean", "default": true },
-            "input": { "type": "string", "description": "File containing input() data." },
-            "sourceRoot": { "type": "string", "description": "Root directory of paths recorded in debug information." },
-            "timeout": { "type": "integer", "minimum": 1, "maximum": 600, "default": 90 },
-            "stepLimit": { "type": "integer", "minimum": 1, "maximum": 1000000, "default": 10000 },
-            "compiler": { "type": "string", "description": "Path to fetor executable." },
-            "inspector": { "type": "string", "description": "Path to fetor-inspect executable." },
-            "python": { "type": "string", "default": "python" },
-            "bridge": { "type": "string", "description": "Path to .vscode/vm.py." }
-          }
-        }
-      },
-      "initialConfigurations": [{
-        "type": "fetor", "request": "launch", "name": "FETOR: source",
-        "source": "${file}", "cwd": "${workspaceFolder}", "stopOnEntry": true
-      }],
-      "configurationSnippets": [{
-        "label": "FETOR: source",
-        "body": { "type": "fetor", "request": "launch", "name": "FETOR: source",
-          "source": "^\"\\${file}\"", "cwd": "^\"\\${workspaceFolder}\"", "stopOnEntry": true }
-      }]
-    }],
     "languages": [
       {
         "id": "fetor",

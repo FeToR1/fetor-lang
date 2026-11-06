@@ -163,6 +163,3 @@ python -B .vscode/vm.py assemble build/input.asm
 
 Локальные тесты работают без сервера. Реальные сеансы, примеры и вывод приведены
 в [отчёте](../reports/lab4.md).
-
-Для окон Variables, Watch и Call Stack есть [адаптер VS Code](vscode.md).
-Он использует служебный режим `fetor-inspect --ide` и тот же код чтения значений.
