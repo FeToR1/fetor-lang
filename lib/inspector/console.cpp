@@ -8,6 +8,7 @@
 #include <sstream>
 
 #include "session.h"
+#include "source_debugger.h"
 
 namespace fetor::inspect {
 namespace {
@@ -70,11 +71,18 @@ void help(std::ostream& output) {
               "delete ID               remove a breakpoint\n"
               "enable ID / disable ID  enable or disable a breakpoint\n"
               "help / quit             show commands or close the debugger\n"
+              "start                   stop at the first source expression\n"
+              "next / n                execute one source expression\n"
+              "where [LINES]           show current source and context\n"
+              "breakline [FILE:]LINE   set source breakpoints\n"
+              "deleteline [FILE:]LINE  remove source breakpoints\n"
+              "bt                      show callers from main to the current "
+              "function\n"
               "Numbers may be decimal or hexadecimal (0x...).\n";
 }
 
 bool execute(Session& session, const std::vector<std::string>& words,
-             std::ostream& output) {
+             std::ostream& output, SourceDebugger* source) {
     const auto& command = words[0];
     const auto count = [&](std::size_t expected) {
         if (words.size() != expected)
@@ -84,6 +92,7 @@ bool execute(Session& session, const std::vector<std::string>& words,
         count(1);
         return false;
     }
+    if (source && source->execute(words, output)) return true;
     if (command == "help") {
         count(1);
         help(output);
@@ -105,6 +114,7 @@ bool execute(Session& session, const std::vector<std::string>& words,
                                                         : "-exec-continue";
         session.request(operation, true);
         stopped(session, output);
+        if (source && !session.finished()) source->where(output, 0);
     } else if (command == "regs") {
         count(1);
         const auto names = session.request("-data-list-register-names");
@@ -184,20 +194,29 @@ bool execute(Session& session, const std::vector<std::string>& words,
 }  // namespace
 
 void console(Session& session, std::istream& input, std::ostream& output,
-             bool prompt) {
+             bool prompt, const DebugInfo* debug, std::filesystem::path root,
+             std::size_t stepLimit) {
+    Machine machine(session);
+    std::optional<SourceDebugger> source;
+    if (debug)
+        source.emplace(machine, *debug,
+                       root.empty() ? std::filesystem::current_path() : root,
+                       stepLimit);
     if (prompt) output << "Connected. Type help for commands.\n";
     std::string line;
     bool active = true;
     while (active && !session.finished()) {
         if (prompt) output << "fetor> " << std::flush;
         if (!std::getline(input, line)) break;
+        if (line.rfind("\xef\xbb\xbf", 0) == 0) line.erase(0, 3);
         std::istringstream parser(line);
         std::vector<std::string> words;
         std::string word;
-        while (parser >> word) words.push_back(word);
+        while (parser >> std::quoted(word)) words.push_back(word);
         if (words.empty()) continue;
         try {
-            active = execute(session, words, output);
+            active =
+                execute(session, words, output, source ? &*source : nullptr);
         } catch (const CommandError& error) {
             output << "Error: " << error.what() << '\n';
         } catch (const std::invalid_argument& error) {

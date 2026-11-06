@@ -1,0 +1,237 @@
+#include <algorithm>
+#include <filesystem>
+#include <iomanip>
+#include <iostream>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+
+#include "console.h"
+#include "debug_info.h"
+#include "machine.h"
+#include "session.h"
+
+namespace {
+using namespace fetor::inspect;
+void require(bool condition, const std::string& message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+int backend() {
+    std::uint32_t pc = 0, fp = 0;
+    std::uint64_t x = 0;
+    std::vector<std::pair<std::uint32_t, bool>> points;
+    bool finished = false;
+    const auto step = [&]() {
+        switch (pc) {
+            case 0:
+                pc = 1;
+                break;
+            case 1:
+                pc = 7;
+                fp = 8;
+                break;
+            case 7:
+                pc = 12;
+                break;
+            case 12:
+                pc = 22;
+                x = 20;
+                break;
+            case 22:
+                pc = 32;
+                break;
+            case 32:
+                pc = 47;
+                break;
+            case 47:
+                pc = 57;
+                break;
+            case 57:
+                pc = 67;
+                x = 42;
+                break;
+            case 67:
+                pc = 77;
+                break;
+            case 77:
+                pc = 83;
+                std::cout << "@\"Output: 42\"\n";
+                break;
+            case 83:
+                pc = 89;
+                std::cout << "@\"Output: \\n\"\n";
+                break;
+            case 89:
+                pc = 95;
+                break;
+            case 95:
+                pc = 6;
+                fp = 0;
+                break;
+            case 6:
+                finished = true;
+                break;
+            default:
+                throw std::runtime_error("Invalid fake PC");
+        }
+    };
+    std::cout << "(gdb)\n" << std::flush;
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        const auto first = line.find_first_not_of("0123456789");
+        const auto token = line.substr(0, first), command = line.substr(first);
+        const auto done = [&](const std::string& value = "") {
+            std::cout << token << "^done" << value << "\n(gdb)\n" << std::flush;
+        };
+        if (command == "-gdb-exit") {
+            done();
+            return 0;
+        }
+        if (command == "-data-list-register-names")
+            done(",register-names=[\"PC\",\"FP\"]");
+        else if (command == "-data-list-register-values x")
+            done(",register-values=[{number=\"0\",value=\"" +
+                 Machine::address(pc) + "\"},{number=\"1\",value=\"" +
+                 Machine::address(fp) + "\"}]");
+        else if (command.rfind("-break-insert ", 0) == 0) {
+            const auto address = static_cast<std::uint32_t>(
+                Machine::integer(command.substr(14)));
+            points.push_back({address, true});
+            done(",bkpt={number=\"" + std::to_string(points.size() - 1) +
+                 "\",addr=\"" + Machine::address(address) + "\"}");
+        } else if (command == "-break-list") {
+            std::string rows;
+            for (std::size_t i = 0; i < points.size(); ++i) {
+                if (i) rows += ',';
+                rows += "{number=\"" + std::to_string(i) + "\",addr=\"" +
+                        Machine::address(points[i].first) + "\",enabled=\"" +
+                        (points[i].second ? "y" : "n") + "\"}";
+            }
+            done(",BreakpointTable={body=[" + rows + "]}");
+        } else if (command.rfind("-break-delete ", 0) == 0) {
+            const auto id = Machine::integer(command.substr(14));
+            if (id >= points.size())
+                throw std::runtime_error("Invalid fake breakpoint ID");
+            points.erase(points.begin() + id);
+            done();
+        } else if (command.rfind("-data-read-memory-bytes ", 0) == 0) {
+            std::istringstream args(command);
+            std::string name, bank, address, count;
+            args >> name >> name >> std::quoted(bank) >> address >> count;
+            const auto begin = Machine::integer(address),
+                       size = Machine::integer(count);
+            require(bank == "Data" && begin + size <= 65536,
+                    "Unexpected fake memory request");
+            std::vector<unsigned char> data(65536);
+            data[7] = 6;
+            for (unsigned i = 0; i < 8; ++i)
+                data[8 + i] = static_cast<unsigned char>(x >> ((7 - i) * 8));
+            std::ostringstream bytes;
+            for (auto i = begin; i < begin + size; ++i)
+                bytes << std::hex << std::setfill('0') << std::setw(2)
+                      << unsigned(data[i]);
+            done(",memory=[{begin=\"" + address + "\",end=\"" +
+                 Machine::address(static_cast<std::uint32_t>(begin + size)) +
+                 "\",contents=\"" + bytes.str() + "\"}]");
+        } else if (command == "-exec-run" || command == "-exec-continue" ||
+                   command == "-exec-next-instruction") {
+            if (command == "-exec-run") {
+                pc = 0;
+                fp = 0;
+                x = 0;
+            }
+            std::cout << token << "^running\n(gdb)\n" << std::flush;
+            if (command == "-exec-next-instruction")
+                step();
+            else {
+                // Continue skips the breakpoint where execution was already
+                // stopped.
+                if (command != "-exec-run") step();
+                for (unsigned tick = 0; tick < 100 && !finished; ++tick) {
+                    const auto point = std::find_if(
+                        points.begin(), points.end(), [&](auto value) {
+                            return value.second && value.first == pc;
+                        });
+                    if (point != points.end()) break;
+                    step();
+                }
+            }
+            if (finished) {
+                std::cout << "*stopped,reason=\"exited-normally\"\n"
+                          << std::flush;
+                return 0;
+            }
+            std::cout << "*stopped,reason=\"signal-received\",signal-name="
+                         "\"SIGTRAP\",frame={addr=\""
+                      << Machine::address(pc) << "\"}\n(gdb)\n"
+                      << std::flush;
+        } else
+            throw std::runtime_error("Unexpected fake command: " + command);
+    }
+    return 0;
+}
+
+DebugInfo symbols() {
+    DebugInfo result;
+    result.version = 3;
+    DebugFunction main;
+    main.name = "main";
+    main.entry = 7;
+    main.end = 96;
+    main.frameBytes = 40;
+    main.source = {"examples/debug/main.fed", 1, 0};
+    main.result = {"int", {}};
+    main.locals.push_back({0, "x", {"int", {}}, 0, {main.source.file, 2, 4}});
+    for (const auto [line, pc] :
+         {std::pair{3u, 12u}, {4u, 22u}, {5u, 67u}, {6u, 89u}})
+        main.expressions.push_back({{main.source.file, line, 4}, pc, {0}});
+    result.functions.push_back(main);
+    const std::uint32_t pcs[] = {0,  1,  6,  7,  12, 22, 32, 47,
+                                 57, 67, 77, 83, 89, 95, 96};
+    for (std::size_t i = 0; i + 1 < std::size(pcs); ++i) {
+        DebugInstruction instruction{
+            pcs[i], pcs[i + 1], {}, {main.source.file, 1, 0}, {}};
+        if (pcs[i] >= 12) {
+            const auto group = pcs[i] < 22   ? 0u
+                               : pcs[i] < 67 ? 1u
+                               : pcs[i] < 89 ? 2u
+                                             : 3u;
+            instruction.expression = group;
+            instruction.source = main.expressions[group].source;
+            if (pcs[i] >= 22) instruction.initialized = {0};
+        }
+        result.instructions.push_back(std::move(instruction));
+    }
+    return result;
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc == 2 && std::string(argv[1]) == "--fake") return backend();
+    try {
+        const auto debug = symbols();
+        std::ostringstream output;
+        Session session(
+            {std::filesystem::absolute(argv[0]).u8string(), "--fake"},
+            std::chrono::seconds(3), output);
+        std::istringstream commands(
+            "start\nwhere 0\nbt\nnext\nbreakline 5\nnext\nbreaks\ndeleteline "
+            "5\nbreaks\nnext\nnext\n");
+        console(session, commands, output, false, &debug, FETOR_TEST_ROOT);
+        const auto text = output.str();
+        for (const auto* expected :
+             {"main.fed:3 in main", "main.fed:4 in main", "main.fed:5 in main",
+              "main.fed:6 in main", "#0 main()", "Breakpoint 0 at",
+              "0  0x43  enabled", "Removed 1 breakpoint", "No breakpoints.",
+              "42\n", "Program finished."})
+            require(text.find(expected) != std::string::npos,
+                    std::string("Missing source output: ") + expected + "\n" +
+                        text);
+        require(text.find("Error:") == std::string::npos,
+                "Source command failed: " + text);
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

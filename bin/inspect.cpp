@@ -12,13 +12,16 @@
 #endif
 
 #include "console.h"
+#include "debug_info.h"
 #include "session.h"
 
 namespace {
 const char* usage =
     "Usage: fetor-inspect [--timeout seconds] [--python executable] "
-    "[--bridge vm.py] [program.ptptb]\n"
-    "       fetor-inspect [--timeout seconds] --backend command [args...]\n";
+    "[--bridge vm.py] [--source-root directory] [--step-limit count] "
+    "[program.ptptb]\n"
+    "       fetor-inspect [--timeout seconds] [program.ptptb] --backend "
+    "command [args...]\n";
 
 struct Options {
     std::chrono::seconds timeout{60};
@@ -26,6 +29,9 @@ struct Options {
     std::filesystem::path bridge = FETOR_BRIDGE_PATH;
     std::filesystem::path binary = "build/vm/current.ptptb";
     std::vector<std::string> backend;
+    std::filesystem::path sourceRoot = std::filesystem::current_path();
+    std::size_t stepLimit = 10000;
+    bool binarySpecified = false;
 };
 
 Options parse(int argc, char** argv) {
@@ -35,13 +41,14 @@ Options parse(int argc, char** argv) {
         const std::string option = argv[i];
         if (option == "--backend") {
             while (++i < argc) result.backend.emplace_back(argv[i]);
-            if (result.backend.empty() || binary)
+            if (result.backend.empty())
                 throw std::invalid_argument(
                     "--backend requires a command and replaces program.ptptb");
             return result;
         }
         if (option == "--timeout" || option == "--python" ||
-            option == "--bridge") {
+            option == "--bridge" || option == "--source-root" ||
+            option == "--step-limit") {
             if (++i == argc)
                 throw std::invalid_argument("Missing value for " + option);
             const std::string value = argv[i];
@@ -49,7 +56,16 @@ Options parse(int argc, char** argv) {
                 result.python = value;
             else if (option == "--bridge")
                 result.bridge = std::filesystem::u8path(value);
-            else {
+            else if (option == "--source-root")
+                result.sourceRoot = std::filesystem::u8path(value);
+            else if (option == "--step-limit") {
+                std::size_t end = 0;
+                const auto limit = std::stoull(value, &end);
+                if (end != value.size() || limit < 1 || limit > 1000000)
+                    throw std::invalid_argument(
+                        "--step-limit must be between 1 and 1000000");
+                result.stepLimit = static_cast<std::size_t>(limit);
+            } else {
                 std::size_t end = 0;
                 long long seconds = 0;
                 try {
@@ -69,6 +85,7 @@ Options parse(int argc, char** argv) {
             if (binary) throw std::invalid_argument("Expected one binary file");
             result.binary = std::filesystem::u8path(option);
             binary = true;
+            result.binarySpecified = true;
         }
     }
     return result;
@@ -82,6 +99,9 @@ int main(int argc, char** argv) {
     }
     try {
         auto options = parse(argc, argv);
+        std::optional<fetor::inspect::DebugInfo> debug;
+        if (!options.backend.empty() && options.binarySpecified)
+            debug = fetor::inspect::DebugInfo::load(options.binary);
         if (options.backend.empty()) {
             if (options.binary.extension() != ".ptptb")
                 throw std::runtime_error(
@@ -93,6 +113,7 @@ int main(int argc, char** argv) {
             if (!std::filesystem::is_regular_file(options.bridge))
                 throw std::runtime_error("RemoteTasks bridge not found: " +
                                          options.bridge.u8string());
+            debug = fetor::inspect::DebugInfo::load(options.binary);
             options.backend = {
                 options.python, "-B",
                 std::filesystem::absolute(options.bridge).u8string(), "debug",
@@ -105,7 +126,9 @@ int main(int argc, char** argv) {
 #endif
         fetor::inspect::Session session(options.backend, options.timeout,
                                         std::cout);
-        fetor::inspect::console(session, std::cin, std::cout, prompt);
+        fetor::inspect::console(session, std::cin, std::cout, prompt,
+                                debug ? &*debug : nullptr, options.sourceRoot,
+                                options.stepLimit);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "Inspector: " << error.what() << '\n';

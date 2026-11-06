@@ -19,6 +19,8 @@ target_include_directories(fetor_backend PUBLIC "${FETOR_PUBLIC_INCLUDE_DIR}")
 add_library(fetor_inspector STATIC
     inspector/mi.cpp
     inspector/debug_info.cpp
+    inspector/machine.cpp
+    inspector/source_debugger.cpp
     inspector/child_process.cpp
     inspector/session.cpp
     inspector/console.cpp
