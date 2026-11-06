@@ -12,5 +12,6 @@ add_library(fetor_backend STATIC
     backend/optimize.cpp
     backend/target.cpp
     backend/assembly.cpp
+    backend/debug.cpp
 )
 target_include_directories(fetor_backend PUBLIC "${FETOR_PUBLIC_INCLUDE_DIR}")

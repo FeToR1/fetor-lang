@@ -34,3 +34,7 @@ add_test(NAME optimizer COMMAND optimizer_test)
 add_executable(debug_info_test debug_info.cpp)
 target_link_libraries(debug_info_test PRIVATE fetor_frontend fetor_analysis fetor_backend)
 add_test(NAME debug_info COMMAND debug_info_test)
+
+add_executable(debug_section_test debug_section.cpp)
+target_link_libraries(debug_section_test PRIVATE fetor_frontend fetor_analysis fetor_backend)
+add_test(NAME debug_section COMMAND debug_section_test)

@@ -69,7 +69,9 @@ void rejects(const std::string& source, const std::string& message) {
 }
 
 void checkListing() {
-    const auto image = expression("20 + 22");
+    auto image = expression("20 + 22");
+    // Check instruction formatting independently of metadata.
+    image.debug = {};
     std::ostringstream output;
     fetor::vm::writeAssembly(image, output);
     require(output.str() ==
@@ -448,10 +450,15 @@ void checkInputAndArithmetic() {
         require(
             read.format == expected && fetor::vm::instructionSize(read) == 6,
             "Input must use the inferred type and the VM operand encoding");
-        std::ostringstream listing;
-        fetor::vm::writeAssembly(image, listing);
-        require(listing.str().find("readline\n    parse") != std::string::npos,
-                "Input must read the line before parsing at a separate PC");
+        const auto code = instructions(image);
+        const auto position =
+            std::find_if(code.begin(), code.end(), [](const auto& data) {
+                return std::holds_alternative<fetor::vm::ReadLine>(data);
+            });
+        require(
+            position != code.end() && position + 1 != code.end() &&
+                std::holds_alternative<fetor::vm::ParseInput>(*(position + 1)),
+            "Input must read the line before parsing at a separate PC");
     }
     auto result = compile(
         "function main() as int print((input() + input()) * 5); print(\"a\" == "
