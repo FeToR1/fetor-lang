@@ -12,7 +12,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build/vm"
-TIMEOUT, POLL, STARTUP, ASSEMBLY = 8, 2, 45, 120
+TIMEOUT, POLL, STARTUP, ASSEMBLY = 30, 2, 45, 120
 GUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 
 
@@ -59,8 +59,8 @@ class Remote:
             raise ConnectionError(text.strip() or "Cannot read server status")
         return state[1], code
 
-    def tasks(self, name):
-        code, text = self.request("-l", "0..2")
+    def tasks(self, name, *, timeout=None):
+        code, text = self.request("-l", "0..2", timeout=timeout)
         if code:
             raise ConnectionError(text.strip() or "Cannot reach RemoteTasks server")
         pattern = rf"(?ms)^\d+: task {re.escape(name)} id ({GUID})\s*\n(.*?)(?=^\d+: task |\Z)"
@@ -108,7 +108,7 @@ class Remote:
         for file in ("last-run-status.log", "last-run-stderr.txt", "last-run-id.txt"):
             (OUT / file).write_text("", "utf-8")
         self.tell("Connecting to RemoteTasks...")
-        before = set(self.tasks(name))
+        before = set(self.tasks(name, timeout=STARTUP))
         args = ["-il" if debug else "-ib", "-q", "-w", "-s", name,
                 "definitionFile", str(ROOT / "vm/fetor.target.pdsl"), "archName", "Fetor",
                 "binaryFileToRun", str(binary), "codeRamBankName", "Code", "ipRegStorageName", "PC",
