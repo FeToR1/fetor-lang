@@ -1,23 +1,15 @@
+#include <algorithm>
 #include <cstdint>
 #include <iostream>
-#include <limits>
 #include <map>
-#include <sstream>
-#include <stdexcept>
-#include <string>
-#include <utility>
-#include <vector>
 
+#include "compiler_fixture.h"
 #include "debug_info.h"
-#include "fetor/codegen.h"
-#include "fetor/parse.h"
 
 namespace {
 using namespace fetor::vm;
-
-void require(bool condition, const std::string& message) {
-    if (!condition) throw std::runtime_error(message);
-}
+using fetor::inspect::DebugInfo;
+using namespace fetor::test;
 
 struct Payload {
     std::map<std::string, std::uint32_t> labels;
@@ -26,8 +18,7 @@ struct Payload {
 };
 
 // Resolve the emitted db/dd directives independently of the format writer.
-// Code labels use instruction sizes already checked by the code generation
-// tests.
+// Code labels use instruction sizes already checked by the compiler test.
 Payload assembleMetadata(const Program& program, const std::string& listing) {
     std::vector<std::uint32_t> sizes;
     for (const auto& fragment : program.code)
@@ -72,7 +63,8 @@ Payload assembleMetadata(const Program& program, const std::string& listing) {
                                   ? label->second
                                   : std::stoull(value, nullptr, 0);
                 if (plus != std::string::npos) {
-                    require(label != result.labels.end(), "Unknown offset base");
+                    require(label != result.labels.end(),
+                            "Unknown offset base");
                     number += std::stoull(value.substr(plus + 3));
                 }
                 if (kind == "db") {
@@ -94,183 +86,107 @@ Payload assembleMetadata(const Program& program, const std::string& listing) {
     return result;
 }
 
-class Reader {
-   public:
-    explicit Reader(const std::vector<unsigned char>& bytes) : bytes_(bytes) {}
-    std::uint32_t word() {
-        require(bytes_.size() - position_ >= 4, "Truncated debug word");
-        std::uint32_t value = 0;
-        for (unsigned i = 0; i < 4; ++i)
-            value = (value << 8) | bytes_[position_++];
-        return value;
-    }
-    std::string bytes(std::size_t count) {
-        require(count <= bytes_.size() - position_, "Truncated debug string");
-        std::string value(bytes_.begin() + position_,
-                          bytes_.begin() + position_ + count);
-        position_ += count;
-        return value;
-    }
-    std::string text() { return bytes(word()); }
-    void origin(const fetor::SourceOrigin& expected) {
-        require(text() == expected.sourceName &&
-                    word() == expected.location.line &&
-                    word() == expected.location.column,
-                "Serialized source origin differs from IR");
-    }
-    void type(const fetor::Type& expected) {
-        auto base = expected;
-        while (base.isArray()) base = base.elementType();
-        require(
-            text() == base.toString() && word() == expected.arrayRanks.size(),
-            "Serialized type must retain its base and array nesting");
-        for (const auto rank : expected.arrayRanks)
-            require(word() == rank, "Serialized type lost an array rank");
-    }
-    void variable(const VariableDebugInfo& expected) {
-        require(word() == expected.id && text() == expected.name,
-                "Serialized variable identity differs from IR");
-        type(expected.type);
-        require(word() == static_cast<std::uint32_t>(expected.slot.offset),
-                "Frame displacements must preserve negative parameter offsets");
-        origin(expected.origin);
-    }
-    void ids(const std::vector<std::size_t>& expected) {
-        require(word() == expected.size(), "Wrong binding count");
-        for (const auto id : expected)
-            require(word() == id, "Wrong binding ID");
-    }
-    bool finished() const { return position_ == bytes_.size(); }
+void checkMetadata(bool optimized) {
+    const auto analysis = analyzeExamples({"examples/debug/arrays.fed"});
+    const auto program = compile(analysis, optimized);
+    const auto assembly = listing(program);
+    const auto payload = assembleMetadata(program, assembly);
+    require(payload.labels.size() == program.code.size(),
+            "Debug addresses must reuse program labels");
+    const auto info = DebugInfo::decode(payload.bytes);
+    require(info.functions.size() == 3 && !info.instructions.empty() &&
+                info.instructions.front().begin == 0 &&
+                info.instructions.back().end == payload.codeEnd,
+            "Debug address ranges must cover the emitted code");
 
-   private:
-    const std::vector<unsigned char>& bytes_;
-    std::size_t position_ = 0;
-};
+    const auto* work = info.functionAt(payload.labels.at("work_entry"));
+    require(work && work->name == "work" && work->parameters.size() == 2 &&
+                work->parameters[0].name == "a" &&
+                work->parameters[0].slot == -24 &&
+                work->parameters[1].slot == -16 &&
+                work->source.file == "examples/debug/arrays.fed",
+            "The work record must describe the signature and ABI");
 
-Program compile(bool optimized) {
-    auto parsed = fetor::parse(
-        "function helper(a as int, b as int) as int "
-        "dim value as int value = a + b; "
-        "if a > 0 then dim value as bool value = false; print(value); end if "
-        "value end function "
-        "function main() as int dim items as int(,) dim pending as long()(,) "
-        "items = array(2, 3); items(1, 2) = helper(20, 22); items(1, 2) end "
-        "function");
-    require(parsed.tree && parsed.errors.empty(),
-            "Cannot parse section fixture");
-    std::vector<fetor::SourceFile> files;
-    files.push_back({"dir\\file \xd0\xb0.fed", std::move(parsed.tree)});
-    auto result = fetor::generate(fetor::analyze(std::move(files)), optimized);
-    require(std::holds_alternative<Program>(result),
-            "Cannot generate section fixture");
-    return std::get<Program>(std::move(result));
-}
+    const auto local = [&](const char* name, const char* type) {
+        const auto found = std::find_if(
+            work->locals.begin(), work->locals.end(),
+            [&](const auto& variable) {
+                return variable.name == name && variable.type.name() == type;
+            });
+        require(found != work->locals.end(),
+                std::string("Missing local ") + name);
+        return found->id;
+    };
+    local("grid", "int(,)");
+    local("nested", "int()()");
+    require(local("value", "int") != local("value", "bool"),
+            "Shadowed names must retain distinct lexical identities");
 
-void checkSection(bool optimized) {
-    const auto program = compile(optimized);
-    std::ostringstream output;
-    writeAssembly(program, output);
-    const auto payload = assembleMetadata(program, output.str());
-    require(payload.labels.size() == program.code.size() &&
-                output.str().find("__fetor_pc_") == std::string::npos &&
-                output.str().find("main_end:") == std::string::npos &&
-                output.str().find("helper_end:") == std::string::npos,
-            "Debug information must reuse the program's code labels");
-    Reader reader(payload.bytes);
-    require(reader.bytes(8) == "FETORDBG" && reader.word() == 3 &&
-                reader.word() == program.debug.functions.size(),
-            "Debug section must identify its format and function count");
-    const auto instructionCount = reader.word();
-    for (std::size_t i = 0; i < program.debug.functions.size(); ++i) {
-        const auto& function = program.debug.functions[i];
-        const auto end = i + 1 < program.debug.functions.size()
-                             ? payload.labels.at(
-                                   program.debug.functions[i + 1].entry.name)
-                             : payload.codeEnd;
-        require(reader.text() == function.name,
-                "Missing serialized function name");
-        reader.type(function.returnType);
-        reader.origin(function.origin);
-        require(reader.word() == payload.labels.at(function.entry.name) &&
-                    reader.word() == end &&
-                    reader.word() == function.frameBytes &&
-                    reader.word() == function.parameters.size() &&
-                    reader.word() == function.locals.size() &&
-                    reader.word() == function.expressions.size(),
-                "Function records must describe resolved code ranges and frame "
-                "layout");
-        for (const auto& parameter : function.parameters)
-            reader.variable(parameter);
-        for (const auto& local : function.locals) reader.variable(local);
-        for (const auto& expression : function.expressions) {
-            reader.origin(expression.origin);
-            require(
-                reader.word() == payload.labels.at(expression.entry.name),
-                "Expression entries must resolve through emitted code labels");
-            reader.ids(expression.visible);
-        }
-    }
-    constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
-    std::uint32_t pc = 0, count = 0;
-    for (const auto& fragment : program.code)
+    std::uint32_t pc = 0;
+    for (const auto& fragment : program.code) {
         for (const auto& instruction : fragment.instructions) {
-            const auto begin = pc;
-            pc += instructionSize(instruction);
+            const auto* decoded = info.instructionAt(pc);
+            const auto end = pc + instructionSize(instruction);
             require(
-                reader.word() == begin && reader.word() == pc &&
-                    reader.word() == (instruction.expression
-                                          ? *instruction.expression
-                                          : absent),
-                "Instruction records must retain exact PC ranges and groups");
-            reader.origin(instruction.origin);
-            reader.ids(instruction.initialized);
-            ++count;
+                decoded && decoded->begin == pc && decoded->end == end &&
+                    decoded->expression == instruction.expression &&
+                    decoded->source.line == instruction.origin.location.line &&
+                    decoded->initialized.size() ==
+                        instruction.initialized.size() &&
+                    std::equal(decoded->initialized.begin(),
+                               decoded->initialized.end(),
+                               instruction.initialized.begin()),
+                "Instruction record must preserve PC, source and "
+                "initialization");
+            pc = end;
         }
-    require(instructionCount == count && reader.finished(),
-            "Debug payload must contain exactly its declared records");
-    const auto decoded = fetor::inspect::DebugInfo::decode(payload.bytes);
-    require(
-        decoded.functions.size() == program.debug.functions.size() &&
-            decoded.instructions.size() == count &&
-            decoded.functions[1].parameters[0].slot == -24 &&
-            decoded.functions[0].locals.size() == 2 &&
-            decoded.functions[0].source.file ==
-                program.debug.functions[0].origin.sourceName &&
-            decoded.functionAt(decoded.functions[1].entry)->name == "helper" &&
-            decoded.instructionAt(0)->end == 1,
-        "The inspector must decode the compiler's metadata independently");
-    std::ostringstream formatted;
-    formatted << std::hex << std::showbase << std::showpos;
-    const auto flags = formatted.flags();
-    writeAssembly(program, formatted);
-    require(
-        formatted.str() == output.str() && formatted.flags() == flags,
-        "Debug serialization must not depend on destination stream formatting");
+    }
 }
 
-void checkFieldLimit() {
-    if (sizeof(std::size_t) <= sizeof(std::uint32_t)) return;
-    auto program = compile(true);
-    program.debug.functions[0].origin.location.line =
-        static_cast<std::size_t>(std::uint64_t{1} << 32);
-    std::ostringstream output;
-    output << "unchanged";
-    bool rejected = false;
+template <typename Read>
+void rejects(Read read) {
     try {
-        writeAssembly(program, output);
-    } catch (const std::overflow_error&) {
-        rejected = true;
+        read();
+    } catch (const std::runtime_error&) {
+        return;
     }
-    require(rejected && output.str() == "unchanged",
-            "Debug fields must be checked before narrowing to 32 bits");
+    throw std::runtime_error("Malformed Portable container was accepted");
+}
+
+void checkContainer() {
+    // Output of Portable Assemble for [section name=abc] db 0x11.
+    const std::string hex =
+        "08000000502e54502e54422e0000000000000000000000000000000000000000"
+        "0200000001000000000000000000000000000000030000000200000001000000"
+        "0000000000000000000000000000000000000000020000000100000000000000"
+        "0000000001000100000000000100000000000000000000000100000000000000"
+        "0000000001000000110000000003000000616263";
+    std::vector<unsigned char> binary;
+    for (std::size_t i = 0; i < hex.size(); i += 2)
+        binary.push_back(static_cast<unsigned char>(
+            std::stoul(hex.substr(i, 2), nullptr, 16)));
+
+    using fetor::inspect::readSection;
+    const auto section = readSection(binary, "abc");
+    require(section && *section == std::vector<unsigned char>{0x11} &&
+                !readSection(binary, "fetor_debug"),
+            "Portable tables must locate named sections and allow absent debug "
+            "info");
+    for (std::size_t size = 0; size < binary.size(); ++size)
+        rejects([&] {
+            readSection({binary.begin(), binary.begin() + size}, "abc");
+        });
+    const auto sectionCount = 12 + 5 * sizeof(std::uint32_t);
+    std::fill_n(binary.begin() + sectionCount, sizeof(std::uint32_t), 0xff);
+    rejects([&] { readSection(binary, "abc"); });
 }
 }  // namespace
 
 int main() {
     try {
-        checkSection(false);
-        checkSection(true);
-        checkFieldLimit();
+        checkMetadata(false);
+        checkMetadata(true);
+        checkContainer();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -6,16 +6,14 @@
 #include <string>
 #include <thread>
 
+#include "check.h"
 #include "console.h"
 #include "mi.h"
 #include "session.h"
 
 namespace {
 using namespace std::chrono_literals;
-
-void require(bool condition, const std::string& message) {
-    if (!condition) throw std::runtime_error(message);
-}
+using fetor::test::require;
 
 int backend(const std::string& mode) {
     if (mode == "eof") return 0;

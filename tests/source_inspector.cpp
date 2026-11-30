@@ -6,6 +6,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "check.h"
 #include "console.h"
 #include "debug_info.h"
 #include "machine.h"
@@ -14,9 +15,7 @@
 
 namespace {
 using namespace fetor::inspect;
-void require(bool condition, const std::string& message) {
-    if (!condition) throw std::runtime_error(message);
-}
+using fetor::test::require;
 
 int backend() {
     std::uint32_t pc = 0, fp = 0;
@@ -115,16 +114,18 @@ int backend() {
         } else if (command.rfind("-break-delete ", 0) == 0) {
             const auto id = Machine::integer(command.substr(14));
             if (id >= points.size())
-                throw std::runtime_error("Invalid fake breakpoint ID: " + command +
-                                         ", size=" + std::to_string(points.size()));
+                throw std::runtime_error(
+                    "Invalid fake breakpoint ID: " + command +
+                    ", size=" + std::to_string(points.size()));
             points.erase(points.begin() + id);
             done();
         } else if (command.rfind("-break-enable ", 0) == 0 ||
                    command.rfind("-break-disable ", 0) == 0) {
             const bool enabled = command.rfind("-break-enable ", 0) == 0;
             const auto id = Machine::integer(command.substr(enabled ? 14 : 15));
-            require(id < points.size(), "Invalid fake breakpoint ID: " + command +
-                                            ", size=" + std::to_string(points.size()));
+            require(id < points.size(),
+                    "Invalid fake breakpoint ID: " + command +
+                        ", size=" + std::to_string(points.size()));
             points[id].second = enabled;
             done();
         } else if (command.rfind("-data-read-memory-bytes ", 0) == 0) {
@@ -353,10 +354,12 @@ void checkMiSymbols() {
           "file=\"debug.asm\",line=\"12\"}]",
           "6^done,variables=[{name=\"x\"}]",
           "7^done,name=\"fetor1\",numchild=\"0\",value=\"20\",type=\"int\"",
-          "frame={level=\"1\",addr=\"0x43\",func=\"main\",file=\"main.fed\",fullname=",
+          "frame={level=\"1\",addr=\"0x43\",func=\"main\",file=\"main.fed\","
+          "fullname=",
           "10^done,name=\"fetor2\",numchild=\"0\",value=\"42\",type=\"int\""})
-        require(replies.find(expected) != std::string::npos,
-                std::string("Missing MI response: ") + expected + "\n" + replies);
+        require(
+            replies.find(expected) != std::string::npos,
+            std::string("Missing MI response: ") + expected + "\n" + replies);
 }
 
 void checkTemporaryPoints(const std::string& executable) {
@@ -374,11 +377,12 @@ void checkTemporaryPoints(const std::string& executable) {
         "breakline 5\nbreaks\nquit\n");
     console(session, commands, output, false, &debug, FETOR_TEST_ROOT);
     const auto text = output.str();
-    require(text.find("0  0x43  disabled") != std::string::npos &&
-                text.find("0  0x43  enabled") != std::string::npos &&
-                text.find("1  0x") == std::string::npos &&
-                text.find("Error:") == std::string::npos,
-            "Temporary points must preserve user points and their state:\n" + text);
+    require(
+        text.find("0  0x43  disabled") != std::string::npos &&
+            text.find("0  0x43  enabled") != std::string::npos &&
+            text.find("1  0x") == std::string::npos &&
+            text.find("Error:") == std::string::npos,
+        "Temporary points must preserve user points and their state:\n" + text);
 }
 }  // namespace
 
