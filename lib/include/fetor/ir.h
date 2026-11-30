@@ -3,19 +3,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
 
 #include "fetor/location.h"
+#include "fetor/type.h"
+#include "fetor/vm_layout.h"
 
 namespace fetor::vm {
 
-inline constexpr std::uint32_t bankSize = 0x10000;
-inline constexpr std::uint32_t wordSize = 8;
-inline constexpr std::uint32_t addressSize = 4;
-inline constexpr std::uint32_t frameHeaderSize = 2 * addressSize;
-inline constexpr std::uint32_t stringDescriptorSize = 2 * addressSize;
 // The server cannot decode an instruction in the bank's very last byte.
 inline constexpr std::uint32_t codeCapacity = bankSize - 1;
 
@@ -167,10 +165,16 @@ using InstructionData =
                  CheckShift32, ReadLine, ParseInput, Output, AllocateArray,
                  ArrayAddress, ArrayLength, Halt>;
 
-// Source location of each generated instruction.
+using ExpressionId =
+    std::size_t;  // Index in the containing function's expressions.
+
+// Exact source location and optional source-level step group.
 struct Instruction {
     InstructionData data;
     SourceOrigin origin;
+    std::optional<ExpressionId> expression;
+    std::vector<std::size_t> initialized;  // Definitely initialized LocalIds
+                                           // before this instruction.
 };
 
 // An ordered, labeled fragment, not necessarily a basic block. Fallthrough
@@ -190,11 +194,43 @@ struct ReservedData {
     std::uint32_t bytes;
     SourceOrigin origin;
 };
+struct VariableDebugInfo {
+    std::size_t id;  // Opaque LocalId from analysis, unique within a function.
+    std::string name;
+    Type type;
+    FrameSlot slot;
+    SourceOrigin origin;
+};
+// One source-level step: an expression statement, condition, print or result.
+// All instructions it generates share its ID, including short-circuit branches.
+struct ExpressionDebugInfo {
+    SourceOrigin origin;
+    CodeLabel entry;  // Can label an empty fragment if no code survives.
+    std::vector<std::size_t>
+        visible;  // Nearest lexical bindings, including parameters.
+};
+struct FunctionDebugInfo {
+    std::string name;
+    Type returnType;
+    CodeLabel entry;
+    std::size_t lastFragment;  // Index in Program::code.
+    SourceOrigin origin;
+    std::uint32_t frameBytes = 0;
+    std::vector<VariableDebugInfo> parameters;  // Signature order.
+    std::vector<VariableDebugInfo>
+        locals;  // Distinct entries for shadowed names.
+    std::vector<ExpressionDebugInfo> expressions;
+};
+struct DebugInfo {
+    // Owned descriptions of emitted functions; no references to AST or CFG.
+    std::vector<FunctionDebugInfo> functions;
+};
 // Target-specific IR. Contains no assembly syntax or encoded instruction sizes.
 struct Program {
     std::vector<CodeFragment> code;
     std::vector<ConstantData> constants;
     std::vector<ReservedData> data;
+    DebugInfo debug;
 };
 
 FrameSlot parameterSlot(std::size_t index, std::size_t count);

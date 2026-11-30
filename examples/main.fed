@@ -2,7 +2,6 @@ function main() as int
     repl()
 end function
 
-
 function repl() as int
     dim state, num, result as int
     dim op as string

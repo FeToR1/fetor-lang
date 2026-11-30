@@ -1,0 +1,5 @@
+add_library(
+    fetor_backend STATIC src/assembly.cpp src/codegen.cpp src/debug.cpp
+                         src/ir.cpp src/optimize.cpp src/target.cpp
+)
+target_include_directories(fetor_backend PUBLIC "${FETOR_PUBLIC_INCLUDE_DIR}")

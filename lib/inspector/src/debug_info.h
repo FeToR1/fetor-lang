@@ -1,0 +1,60 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace fetor::inspect {
+inline constexpr std::uint32_t scopedVariablesVersion = 3;
+
+struct SourcePosition {
+    std::string file;
+    std::uint32_t line = 0, column = 0;
+};
+struct DebugType {
+    std::string base;
+    std::vector<std::uint32_t> ranks;
+    std::string name() const;
+};
+struct DebugVariable {
+    std::uint32_t id;
+    std::string name;
+    DebugType type;
+    std::int32_t slot;
+    SourcePosition source;
+};
+struct DebugExpression {
+    SourcePosition source;
+    std::uint32_t entry;
+    std::vector<std::uint32_t> visible;
+};
+struct DebugFunction {
+    std::string name;
+    DebugType result;
+    SourcePosition source;
+    std::uint32_t entry, end, frameBytes;
+    std::vector<DebugVariable> parameters, locals;
+    std::vector<DebugExpression> expressions;
+};
+struct DebugInstruction {
+    std::uint32_t begin, end;
+    std::optional<std::uint32_t> expression;
+    SourcePosition source;
+    std::vector<std::uint32_t> initialized;
+};
+struct DebugInfo {
+    std::uint32_t version = 0;
+    std::vector<DebugFunction> functions;
+    std::vector<DebugInstruction> instructions;
+    const DebugFunction* functionAt(std::uint32_t address) const;
+    const DebugInstruction* instructionAt(std::uint32_t address) const;
+    static DebugInfo decode(const std::vector<unsigned char>& payload);
+    static std::optional<DebugInfo> load(const std::filesystem::path& binary);
+};
+
+// Extract an actual named section from the Portable executable container.
+std::optional<std::vector<unsigned char>> readSection(
+    const std::vector<unsigned char>& binary, const std::string& name);
+}  // namespace fetor::inspect

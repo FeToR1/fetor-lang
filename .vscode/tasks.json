@@ -38,6 +38,19 @@
                 "panel": "dedicated",
                 "clear": true
             }
+        },
+        {
+            "label": "FETOR: inspect current asm",
+            "dependsOn": "FETOR: assemble current asm",
+            "type": "process",
+            "command": "${workspaceFolder}/build/bin/fetor-inspect",
+            "windows": {
+                "command": "${workspaceFolder}/build/bin/fetor-inspect.exe"
+            },
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": []
         }
     ]
 }

@@ -1,32 +1,18 @@
-add_executable(frontend_types_test frontend_types.cpp)
-target_link_libraries(frontend_types_test PRIVATE fetor_frontend)
-add_test(NAME frontend_types COMMAND frontend_types_test)
+function(add_fetor_test name)
+    add_executable(${name}_test ${name}.cpp)
+    target_link_libraries(${name}_test PRIVATE ${ARGN})
+    add_test(NAME ${name} COMMAND ${name}_test)
+endfunction()
 
-add_executable(results_test results.cpp)
-target_link_libraries(results_test PRIVATE fetor_frontend fetor_analysis fetor_dot)
-add_test(NAME results COMMAND results_test)
+set(compiler_libs fetor_frontend fetor_analysis fetor_backend)
+add_fetor_test(compiler ${compiler_libs} fetor_dot)
+add_fetor_test(debug_section ${compiler_libs} fetor_inspector)
+add_fetor_test(inspector fetor_inspector)
+add_fetor_test(source_inspector fetor_inspector)
 
-add_executable(return_paths_test return_paths.cpp)
-target_link_libraries(return_paths_test PRIVATE fetor_frontend fetor_analysis)
-add_test(NAME return_paths COMMAND return_paths_test)
-
-add_executable(type_analysis_test type_analysis.cpp)
-target_link_libraries(type_analysis_test PRIVATE fetor_frontend fetor_analysis)
-add_test(NAME type_analysis COMMAND type_analysis_test)
-
-add_executable(scopes_test scopes.cpp)
-target_link_libraries(scopes_test PRIVATE fetor_frontend fetor_analysis)
-add_test(NAME scopes COMMAND scopes_test)
-
-add_executable(initialization_test initialization.cpp)
-target_include_directories(initialization_test PRIVATE "${PROJECT_SOURCE_DIR}/lib/analysis")
-target_link_libraries(initialization_test PRIVATE fetor_frontend fetor_analysis)
-add_test(NAME initialization COMMAND initialization_test)
-
-add_executable(codegen_test codegen.cpp)
-target_link_libraries(codegen_test PRIVATE fetor_frontend fetor_analysis fetor_backend)
-add_test(NAME codegen COMMAND codegen_test)
-
-add_executable(optimizer_test optimizer.cpp)
-target_link_libraries(optimizer_test PRIVATE fetor_frontend fetor_analysis fetor_backend)
-add_test(NAME optimizer COMMAND optimizer_test)
+foreach(test IN ITEMS compiler debug_section source_inspector)
+    target_compile_definitions(
+        ${test}_test PRIVATE FETOR_TEST_ROOT="${PROJECT_SOURCE_DIR}"
+    )
+endforeach()
+set_tests_properties(inspector source_inspector PROPERTIES TIMEOUT 20)

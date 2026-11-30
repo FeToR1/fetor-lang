@@ -3,6 +3,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "debug.h"
 #include "fetor/ir.h"
 #include "fetor/utils/overloaded.h"
 
@@ -291,6 +292,7 @@ void writeAssembly(const Program& program, std::ostream& destination) {
         for (const auto& data : program.data)
             output << data.name << ": resb " << data.bytes << '\n';
     }
+    detail::writeDebugSection(program, output);
     destination << output.str();
 }
 

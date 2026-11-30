@@ -27,6 +27,10 @@
                 "trace": false
             },
             "sourceFileMap": {
+                "${fileBasename}": {
+                    "editorPath": "${file}",
+                    "useForBreakpoints": true
+                },
                 "${fileDirname}\\0_${fileBasename}": {
                     "editorPath": "${file}",
                     "useForBreakpoints": false
@@ -37,6 +41,56 @@
                 }
             },
             "internalConsoleOptions": "openOnSessionStart"
+        },
+        {
+            "name": "FETOR: VM with input file",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/vm/current.ptptb",
+            "preLaunchTask": "FETOR: assemble current asm",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "MIMode": "gdb",
+            "pipeTransport": {
+                "pipeProgram": "python",
+                "pipeArgs": [
+                    "${workspaceFolder}/.vscode/vm.py",
+                    "debug",
+                    "--input",
+                    "${input:fetorInputFile}"
+                ],
+                "pipeCwd": "${workspaceFolder}",
+                "debuggerPath": "${workspaceFolder}/build/vm/current.ptptb",
+                "quoteArgs": true
+            },
+            "logging": {
+                "programOutput": true,
+                "engineLogging": false,
+                "trace": false
+            },
+            "sourceFileMap": {
+                "${fileBasename}": {
+                    "editorPath": "${file}",
+                    "useForBreakpoints": true
+                },
+                "${fileDirname}\\0_${fileBasename}": {
+                    "editorPath": "${file}",
+                    "useForBreakpoints": false
+                },
+                "${fileDirname}/0_${fileBasename}": {
+                    "editorPath": "${file}",
+                    "useForBreakpoints": false
+                }
+            },
+            "internalConsoleOptions": "openOnSessionStart"
+        }
+    ],
+    "inputs": [
+        {
+            "id": "fetorInputFile",
+            "type": "promptString",
+            "description": "Program input file path (absolute or relative to the workspace)"
         }
     ]
 }

@@ -1,0 +1,197 @@
+#include "console.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <iomanip>
+#include <istream>
+#include <limits>
+#include <ostream>
+#include <sstream>
+
+#include "session.h"
+#include "source_debugger.h"
+
+namespace fetor::inspect {
+namespace {
+std::uint32_t number(const std::string& text) {
+    try {
+        const auto value = Machine::integer(text);
+        if (value > std::numeric_limits<std::uint32_t>::max())
+            throw std::out_of_range("Expected a 32-bit address or count");
+        return static_cast<std::uint32_t>(value);
+    } catch (const std::out_of_range&) {
+        throw std::invalid_argument("Number exceeds 32 bits");
+    } catch (const std::invalid_argument&) {
+        throw std::invalid_argument(
+            "Expected a decimal or hexadecimal 32-bit number");
+    }
+}
+
+void stopped(const Machine& machine, std::ostream& output) {
+    if (machine.finished()) {
+        output << "Program finished.\n";
+    } else if (const auto stop = machine.stop()) {
+        output << "Stopped";
+        if (stop->address) output << " at " << Machine::address(*stop->address);
+        if (!stop->signal.empty() && stop->signal != "SIGTRAP")
+            output << " (" << stop->signal << ')';
+        output << ".\n";
+    }
+}
+
+void help(std::ostream& output) {
+    output
+        << "run                     start the program\n"
+           "step                    execute one machine instruction\n"
+           "continue                run until a breakpoint or program exit\n"
+           "interrupt               stop a running program after a timeout\n"
+           "regs                    show registers\n"
+           "mem BANK ADDRESS BYTES  read memory (Code, Constants or Data)\n"
+           "disasm ADDRESS BYTES    show machine instructions\n"
+           "break ADDRESS           set an instruction breakpoint\n"
+           "breaks                  list breakpoints\n"
+           "delete ID               remove a breakpoint\n"
+           "enable ID / disable ID  enable or disable a breakpoint\n"
+           "help / quit             show commands or close the debugger\n"
+           "start                   stop at the first source expression\n"
+           "next / n                execute one source expression\n"
+           "where [LINES]           show current source and context\n"
+           "breakline [FILE:]LINE   set source breakpoints\n"
+           "deleteline [FILE:]LINE  remove source breakpoints\n"
+           "bt                      show callers from main to the current "
+           "function\n"
+           "locals / args           show local variables or function "
+           "arguments\n"
+           "print NAME              show a visible variable, including arrays\n"
+           "Numbers may be decimal or hexadecimal (0x...).\n";
+}
+
+bool execute(const std::vector<std::string>& words, std::ostream& output,
+             SourceDebugger* source, Machine& machine) {
+    const auto& command = words[0];
+    const auto count = [&](std::size_t expected) {
+        if (words.size() != expected)
+            throw std::invalid_argument("Wrong argument count; use help");
+    };
+    if (command == "quit" || command == "q") {
+        count(1);
+        return false;
+    }
+    if (source && source->execute(words, output)) return true;
+    if (command == "help") {
+        count(1);
+        help(output);
+    } else if (command == "run" || command == "step" || command == "s" ||
+               command == "continue" || command == "c" ||
+               command == "interrupt") {
+        count(1);
+        if (!machine.started() && command != "run" && command != "interrupt")
+            throw CommandError(
+                "Run to a breakpoint first; use break 0, run, then step");
+        if (command == "interrupt" && !machine.running())
+            throw CommandError("Program is already stopped");
+        if (machine.running() && command != "interrupt")
+            throw CommandError("Program is still running; use interrupt");
+        if (command == "run")
+            machine.run();
+        else if (command == "step" || command == "s")
+            machine.step();
+        else if (command == "interrupt")
+            machine.interrupt();
+        else
+            machine.resume();
+        stopped(machine, output);
+        if (source && !machine.finished()) source->where(output, 0);
+    } else if (command == "regs") {
+        count(1);
+        for (const auto& [name, value] : machine.registers())
+            output << name << " = " << Machine::address(value) << '\n';
+    } else if (command == "mem" || command == "disasm") {
+        count(command == "mem" ? 4 : 3);
+        const auto begin = number(words[words.size() - 2]);
+        const auto bytes = number(words.back());
+        if (!bytes || bytes > std::numeric_limits<std::uint32_t>::max() - begin)
+            throw std::invalid_argument("Invalid memory range");
+        if (command == "mem") {
+            const auto contents = machine.memory(words[1], begin, bytes);
+            constexpr char hex[] = "0123456789abcdef";
+            for (std::size_t offset = 0; offset < contents.size();
+                 offset += 16) {
+                output << Machine::address(begin + offset) << ':';
+                const auto end = std::min(offset + 16, contents.size());
+                for (auto i = offset; i < end; ++i) {
+                    const auto byte = contents[i];
+                    output << ' ' << hex[byte >> 4] << hex[byte & 0xf];
+                }
+                output << '\n';
+            }
+        } else {
+            for (const auto& instruction : machine.disassemble(begin, bytes))
+                output << Machine::address(instruction.address) << "  "
+                       << instruction.text << '\n';
+        }
+    } else if (command == "break") {
+        count(2);
+        const auto target = number(words[1]);
+        const auto id = machine.addBreakpoint(target);
+        output << "Breakpoint " << id << " at " << Machine::address(target)
+               << ".\n";
+    } else if (command == "breaks") {
+        count(1);
+        const auto rows = machine.breakpoints();
+        if (rows.empty()) output << "No breakpoints.\n";
+        for (const auto& breakpoint : rows)
+            output << breakpoint.id << "  "
+                   << Machine::address(breakpoint.address) << "  "
+                   << (breakpoint.enabled ? "enabled" : "disabled") << '\n';
+    } else if (command == "delete" || command == "enable" ||
+               command == "disable") {
+        count(2);
+        const auto id = number(words[1]);
+        if (command == "delete")
+            machine.removeBreakpoint(id);
+        else
+            machine.setBreakpointEnabled(id, command == "enable");
+        output << "OK.\n";
+    } else
+        throw std::invalid_argument("Unknown command; use help");
+    return true;
+}
+}  // namespace
+
+void console(Session& session, std::istream& input, std::ostream& output,
+             bool prompt, const DebugInfo* debug, std::filesystem::path root,
+             std::size_t stepLimit) {
+    Machine machine(session);
+    std::optional<SourceDebugger> source;
+    if (debug)
+        source.emplace(machine, *debug,
+                       root.empty() ? std::filesystem::current_path() : root,
+                       stepLimit);
+    if (prompt) output << "Connected. Type help for commands.\n";
+    std::string line;
+    bool active = true;
+    while (active && !session.finished()) {
+        if (prompt) output << "fetor> " << std::flush;
+        if (!std::getline(input, line)) break;
+        if (line.rfind("\xef\xbb\xbf", 0) == 0) line.erase(0, 3);
+        std::istringstream parser(line);
+        std::vector<std::string> words;
+        std::string word;
+        while (parser >> std::quoted(word)) words.push_back(word);
+        if (words.empty()) continue;
+        try {
+            active =
+                execute(words, output, source ? &*source : nullptr, machine);
+        } catch (const CommandError& error) {
+            output << "Error: " << error.what() << '\n';
+        } catch (const std::invalid_argument& error) {
+            output << "Error: " << error.what() << '\n';
+        } catch (const Timeout& error) {
+            output << "Error: " << error.what()
+                   << "; use interrupt if the program is running.\n";
+        }
+    }
+    session.close();
+}
+}  // namespace fetor::inspect

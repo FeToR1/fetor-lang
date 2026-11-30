@@ -35,7 +35,10 @@ class CFGBuilder : public Visitor {
     CFGBuilder(const Function& function, const std::string& sourceName,
                const detail::TypeInfo& types,
                std::vector<AnalysisError>& errors)
-        : errors_(errors), ops_(types), declarations_(types.declarations) {
+        : errors_(errors),
+          ops_(types),
+          declarations_(types.declarations),
+          visible_(types.visible) {
         graph_.sourceName = sourceName;
         graph_.function = &function;
     }
@@ -62,17 +65,18 @@ class CFGBuilder : public Visitor {
     }
 
     void visit(const Expression& expression) override {
-        append(ops_.build(expression));
+        append(ops_.build(expression), &expression);
     }
 
     void visit(const Result& result) override {
-        next_ = addBlock(Return{ops_.build(*result.value)});
+        next_ = addBlock(Return{ops_.build(*result.value)}, &result);
     }
 
     void visit(const Print& print) override {
-        append(
-            PrintValue{ops_.build(*print.value),
-                       print.newline ? ops_.build(*print.newline) : nullptr});
+        append(PrintValue{ops_.build(*print.value),
+                          print.newline ? ops_.build(*print.newline) : nullptr,
+                          print.location},
+               &print);
     }
 
     void visit(const If& branch) override {
@@ -82,12 +86,14 @@ class CFGBuilder : public Visitor {
                                    ? build(*branch.elseBody, afterBlock)
                                    : afterBlock;
         next_ = addBlock(
-            Branch{ops_.build(*branch.condition), thenBlock, elseBlock});
+            Branch{ops_.build(*branch.condition), thenBlock, elseBlock},
+            &branch);
     }
 
     void visit(const Loop& loop) override {
         const auto afterBlock = next_;
-        const auto conditionBlock = addBlock(Exit{});  // Filled after the body.
+        const auto conditionBlock =
+            addBlock(Exit{}, &loop);  // Filled after the body.
         breakTargets_.push_back(afterBlock);
         const auto bodyBlock = build(loop.body, conditionBlock);
         breakTargets_.pop_back();
@@ -116,12 +122,16 @@ class CFGBuilder : public Visitor {
     FunctionCFG graph_;
     detail::OpBuilder ops_;
     const detail::DeclarationBindings& declarations_;
+    const detail::VisibleBindings& visible_;
     BlockId next_ = 0;  // Entry of the continuation already built.
     std::vector<BlockId> breakTargets_;
 
     template <typename Terminator>
-    BlockId addBlock(Terminator terminator) {
-        graph_.blocks.push_back({std::move(terminator)});
+    BlockId addBlock(Terminator terminator, const Node* source = nullptr) {
+        BasicBlock block{std::move(terminator)};
+        const auto found = visible_.find(source);
+        if (found != visible_.end()) block.visible = found->second;
+        graph_.blocks.push_back(std::move(block));
         return graph_.blocks.size() - 1;
     }
 
@@ -131,8 +141,8 @@ class CFGBuilder : public Visitor {
         return next_;
     }
 
-    void append(Statement statement) {
-        next_ = addBlock(Execute{std::move(statement), next_});
+    void append(Statement statement, const Node* source = nullptr) {
+        next_ = addBlock(Execute{std::move(statement), next_}, source);
     }
 };
 
@@ -168,7 +178,10 @@ AnalysisResult analyze(std::vector<SourceFile> files) {
                                              "' may finish without a result"});
                 continue;
             }
-            detail::checkInitialization(graph, result.errors);
+            const auto initialized =
+                detail::checkInitialization(graph, result.errors);
+            for (BlockId id = 0; id < graph.blocks.size(); ++id)
+                graph.blocks[id].initialized = initialized[id];
             if (result.errors.size() == errorsBefore)
                 result.functions.push_back(std::move(graph));
         }

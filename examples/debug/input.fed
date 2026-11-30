@@ -1,0 +1,7 @@
+function main() as int
+    dim x as int
+    x = input();
+    x = x + 1;
+    print(x);
+    0
+end function

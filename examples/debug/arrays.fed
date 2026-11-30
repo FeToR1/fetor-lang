@@ -1,0 +1,34 @@
+function fact(n as int) as int
+    if n <= 1 then
+        1
+    end if
+    n * fact(n - 1)
+end function
+
+function work(a as int, text as string) as int
+    dim grid as int(,)
+    dim nested as int()()
+    dim value as int
+    value = a;
+    grid = array(2, 2);
+    grid(0, 1) = value;
+    nested = array(2);
+    nested(0) = array(2);
+    nested(0)(1) = 7;
+    if a > 0 then
+        dim value as bool
+        value = true;
+        print(value, false);
+    end if
+    print(text, false);
+    grid(1, 1) = fact(3);
+    print(grid, false);
+    grid(1, 1)
+end function
+
+function main() as int
+    dim result as int
+    result = work(5, "ok");
+    print(result);
+    0
+end function

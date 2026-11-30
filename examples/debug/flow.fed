@@ -1,0 +1,11 @@
+function main() as int
+    dim i, total as int
+    i = 0;
+    total = 0;
+    while i < 3
+        total = total + i; i = i + 1;
+    wend
+    print(false and ((total = 99) > 0), false);
+    print(total);
+    0
+end function

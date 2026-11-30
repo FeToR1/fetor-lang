@@ -5,7 +5,7 @@
     "C_Cpp.default.cppStandard": "c++17",
     "C_Cpp.default.includePath": [
         "${workspaceFolder}/lib/include",
-        "${workspaceFolder}/lib/backend"
+        "${workspaceFolder}/lib/inspector/src"
     ],
     "C_Cpp.default.browse.path": [
         "${workspaceFolder}/lib",
