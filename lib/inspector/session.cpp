@@ -2,11 +2,14 @@
 
 #include <algorithm>
 #include <ostream>
+#include <string_view>
 
 namespace fetor::inspect {
 namespace {
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
+constexpr std::string_view programOutputPrefix = "Output: ";
+constexpr auto shutdownTimeout = 2s;
 }  // namespace
 
 Session::Session(const std::vector<std::string>& command,
@@ -51,8 +54,8 @@ mi::Record Session::receive(Clock::time_point deadline) {
             record->prefix == '&') {
             auto text = record->value.text;
             if (text != "Finished.") {
-                if (record->prefix == '@' && text.rfind("Output: ", 0) == 0)
-                    text.erase(0, 8);
+                if (record->prefix == '@' && text.rfind(programOutputPrefix, 0) == 0)
+                    text.erase(0, programOutputPrefix.size());
                 output_ << text;
                 output_.flush();
             }
@@ -90,13 +93,13 @@ mi::Record Session::request(const std::string& command, bool waitForStop) {
 void Session::close() {
     if (closed_) return;
     if (!finished_) {
-        timeout_ = std::min(timeout_, std::chrono::milliseconds(2000));
+        timeout_ = std::min(timeout_, std::chrono::milliseconds(shutdownTimeout));
         try {
             request("-gdb-exit");
         } catch (...) { /* EOF also closes the bridge. */
         }
     }
     closed_ = true;
-    process_.wait(2s);
+    process_.wait(shutdownTimeout);
 }
 }  // namespace fetor::inspect

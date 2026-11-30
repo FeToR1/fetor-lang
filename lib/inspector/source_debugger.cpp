@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <ostream>
 #include <set>
+
+#include "fetor/vm_layout.h"
 
 namespace fetor::inspect {
 namespace {
@@ -118,7 +121,7 @@ std::pair<std::string, std::uint32_t> SourceDebugger::location(
     const auto colon = value.rfind(':');
     const auto number = Machine::integer(
         colon == std::string::npos ? value : value.substr(colon + 1));
-    if (!number || number > 0xffffffff)
+    if (!number || number > std::numeric_limits<std::uint32_t>::max())
         throw CommandError("Expected a source line number");
     if (colon != std::string::npos)
         return {value.substr(0, colon), static_cast<std::uint32_t>(number)};
@@ -202,10 +205,11 @@ void SourceDebugger::next() {
          ++group)
         if (executable(info_, *original.function, group))
             temporary.add(original.function->expressions[group].entry);
-    if (original.fp >= 8) {
-        const auto header = machine_.memory("Data", original.fp - 8, 8);
-        const auto caller =
-            static_cast<std::uint32_t>(Machine::bigEndian(header, 4, 4));
+    if (original.fp >= vm::frameHeaderSize) {
+        const auto header = machine_.memory(
+            "Data", original.fp - vm::frameHeaderSize, vm::frameHeaderSize);
+        const auto caller = static_cast<std::uint32_t>(Machine::bigEndian(
+            header, vm::frameReturnAddressOffset, vm::addressSize));
         if (info_.functionAt(caller)) temporary.add(caller);
     }
     for (std::size_t step = 0; step < stepLimit_; ++step) {

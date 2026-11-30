@@ -7,6 +7,8 @@
 #include <vector>
 
 namespace fetor::inspect {
+inline constexpr std::uint32_t scopedVariablesVersion = 3;
+
 struct SourcePosition {
     std::string file;
     std::uint32_t line = 0, column = 0;

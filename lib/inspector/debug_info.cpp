@@ -6,9 +6,17 @@
 #include <limits>
 #include <set>
 #include <stdexcept>
+#include <string_view>
+
+#include "fetor/vm_layout.h"
 
 namespace fetor::inspect {
 namespace {
+constexpr auto serializedWordSize = sizeof(std::uint32_t);
+constexpr std::string_view debugSignature = "FETORDBG";
+constexpr std::uint32_t legacyDebugVersion = 2;
+constexpr auto noExpressionId = std::numeric_limits<std::uint32_t>::max();
+
 class Reader {
    public:
     Reader(const std::vector<unsigned char>& bytes, bool little = false)
@@ -22,21 +30,20 @@ class Reader {
     void records(std::uint32_t count, std::size_t minimum) const {
         if (count > remaining() / minimum) fail("invalid record count");
     }
-    std::uint64_t integer(unsigned size) {
-        if (size > remaining()) fail("truncated integer");
-        std::uint64_t result = 0;
-        for (unsigned i = 0; i < size; ++i) {
+    std::uint32_t word() {
+        if (serializedWordSize > remaining()) fail("truncated integer");
+        std::uint32_t result = 0;
+        for (std::size_t i = 0; i < serializedWordSize; ++i) {
             const auto byte = bytes_[position_++];
             if (little_)
-                result |= std::uint64_t{byte} << (i * 8);
+                result |= std::uint32_t{byte} << (i * 8);
             else
                 result = (result << 8) | byte;
         }
         return result;
     }
-    std::uint32_t word() { return static_cast<std::uint32_t>(integer(4)); }
-    std::string text() {
-        const auto size = word();
+    std::string text() { return bytes(word()); }
+    std::string bytes(std::size_t size) {
         if (size > remaining()) fail("truncated string");
         const auto begin = position_;
         skip(size);
@@ -51,7 +58,7 @@ class Reader {
     }
     std::vector<std::uint32_t> ids() {
         const auto count = word();
-        records(count, 4);
+        records(count, serializedWordSize);
         std::vector<std::uint32_t> result;
         for (std::uint32_t i = 0; i < count; ++i) result.push_back(word());
         return result;
@@ -62,7 +69,9 @@ class Reader {
         result.ranks = ids();
         if (result.base.empty() ||
             std::any_of(result.ranks.begin(), result.ranks.end(),
-                        [](auto rank) { return rank == 0 || rank > 8191; }))
+                        [](auto rank) {
+                            return rank == 0 || rank > vm::maxArrayRank;
+                        }))
             fail("invalid type");
         return result;
     }
@@ -93,10 +102,17 @@ class Reader {
 
 std::optional<std::vector<unsigned char>> readSection(
     const std::vector<unsigned char>& binary, const std::string& name) {
+    constexpr unsigned versionAndReservedWords = 5;
+    constexpr unsigned sectionRecordSize = 24;
+    constexpr unsigned sectionNameOffset = 18;
+    constexpr unsigned symbolRecordSize = 16;
+    constexpr unsigned fileRecordSize = 8;
+    constexpr unsigned locationRecordSize = 20;
+    constexpr unsigned mappingRecordSize = 16;
+
     Reader reader(binary, true);
     if (reader.text() != "P.TP.TB.") Reader::fail("not a Portable executable");
-    // Current Portable container version/reserved fields.
-    for (unsigned i = 0; i < 5; ++i)
+    for (unsigned i = 0; i < versionAndReservedWords; ++i)
         if (reader.word())
             Reader::fail("unsupported Portable container version");
     const auto sectionCount = reader.word(), symbolCount = reader.word(),
@@ -107,23 +123,23 @@ std::optional<std::vector<unsigned char>> readSection(
         std::uint32_t blob, name;
     };
     std::vector<Section> sections;
-    reader.records(sectionCount, 24);
+    reader.records(sectionCount, sectionRecordSize);
     for (std::uint32_t i = 0; i < sectionCount; ++i) {
         Section section;
         section.blob = reader.word();
-        reader.skip(14);
+        reader.skip(sectionNameOffset - serializedWordSize);
         section.name = reader.word();
-        reader.skip(2);
+        reader.skip(sectionRecordSize - sectionNameOffset - serializedWordSize);
         sections.push_back(section);
     }
-    for (const auto [count, size] : {std::pair{symbolCount, 16u},
-                                     {fileCount, 8u},
-                                     {locationCount, 20u},
-                                     {mappingCount, 16u}}) {
+    for (const auto [count, size] : {std::pair{symbolCount, symbolRecordSize},
+                                     {fileCount, fileRecordSize},
+                                     {locationCount, locationRecordSize},
+                                     {mappingCount, mappingRecordSize}}) {
         reader.records(count, size);
         reader.skip(static_cast<std::size_t>(count) * size);
     }
-    reader.records(blobCount, 4);
+    reader.records(blobCount, serializedWordSize);
     std::vector<std::uint32_t> sizes;
     for (std::uint32_t i = 0; i < blobCount; ++i)
         sizes.push_back(reader.word());
@@ -132,7 +148,7 @@ std::optional<std::vector<unsigned char>> readSection(
         offsets.push_back(reader.position());
         reader.skip(size);
     }
-    reader.records(stringCount, 4);
+    reader.records(stringCount, serializedWordSize);
     std::vector<std::string> strings;
     for (std::uint32_t i = 0; i < stringCount; ++i)
         strings.push_back(reader.text());
@@ -177,15 +193,23 @@ const DebugInstruction* DebugInfo::instructionAt(std::uint32_t address) const {
 }
 
 DebugInfo DebugInfo::decode(const std::vector<unsigned char>& payload) {
+    // Minimum encoded sizes, including support for the legacy version.
+    constexpr unsigned minFunctionSize = 48;
+    constexpr unsigned minVariableSize = 32;
+    constexpr unsigned minExpressionSize = 16;
+    constexpr unsigned minInstructionSize = 24;
+
     Reader reader(payload);
-    if (reader.integer(8) != 0x4645544f52444247ULL)
+    if (reader.remaining() < debugSignature.size() ||
+        reader.bytes(debugSignature.size()) != debugSignature)
         Reader::fail("missing FETORDBG signature");
     DebugInfo result;
     result.version = reader.word();
-    if (result.version != 2 && result.version != 3)
+    if (result.version != legacyDebugVersion &&
+        result.version != scopedVariablesVersion)
         Reader::fail("unsupported FETORDBG version; rebuild the binary");
     const auto functions = reader.word(), instructions = reader.word();
-    reader.records(functions, 48);
+    reader.records(functions, minFunctionSize);
     for (std::uint32_t i = 0; i < functions; ++i) {
         DebugFunction function;
         function.name = reader.text();
@@ -194,16 +218,16 @@ DebugInfo DebugInfo::decode(const std::vector<unsigned char>& payload) {
         function.entry = reader.word();
         function.end = reader.word();
         function.frameBytes = reader.word();
-        if (function.entry >= function.end || function.end > 65536 ||
+        if (function.entry >= function.end || function.end > vm::bankSize ||
             (!result.functions.empty() &&
              function.entry < result.functions.back().end))
             Reader::fail("invalid or overlapping function ranges");
         const auto parameters = reader.word(), locals = reader.word(),
                    expressions = reader.word();
-        reader.records(parameters, 32);
+        reader.records(parameters, minVariableSize);
         for (std::uint32_t j = 0; j < parameters; ++j)
             function.parameters.push_back(reader.variable());
-        reader.records(locals, 32);
+        reader.records(locals, minVariableSize);
         for (std::uint32_t j = 0; j < locals; ++j)
             function.locals.push_back(reader.variable());
         std::set<std::uint32_t> ids;
@@ -211,12 +235,13 @@ DebugInfo DebugInfo::decode(const std::vector<unsigned char>& payload) {
             for (const auto& variable : *list)
                 if (!ids.insert(variable.id).second)
                     Reader::fail("duplicate variable ID");
-        reader.records(expressions, 16);
+        reader.records(expressions, minExpressionSize);
         for (std::uint32_t j = 0; j < expressions; ++j) {
             DebugExpression expression;
             expression.source = reader.source();
             expression.entry = reader.word();
-            if (result.version >= 3) expression.visible = reader.ids();
+            if (result.version >= scopedVariablesVersion)
+                expression.visible = reader.ids();
             if (expression.entry < function.entry ||
                 expression.entry >= function.end)
                 Reader::fail("expression outside its function");
@@ -226,16 +251,18 @@ DebugInfo DebugInfo::decode(const std::vector<unsigned char>& payload) {
         }
         result.functions.push_back(std::move(function));
     }
-    reader.records(instructions, 24);
+    reader.records(instructions, minInstructionSize);
     for (std::uint32_t i = 0; i < instructions; ++i) {
         DebugInstruction instruction;
         instruction.begin = reader.word();
         instruction.end = reader.word();
         const auto expression = reader.word();
-        if (expression != 0xffffffff) instruction.expression = expression;
+        if (expression != noExpressionId) instruction.expression = expression;
         instruction.source = reader.source();
-        if (result.version >= 3) instruction.initialized = reader.ids();
-        if (instruction.begin >= instruction.end || instruction.end > 65536 ||
+        if (result.version >= scopedVariablesVersion)
+            instruction.initialized = reader.ids();
+        if (instruction.begin >= instruction.end ||
+            instruction.end > vm::bankSize ||
             (!result.instructions.empty() &&
              instruction.begin != result.instructions.back().end))
             Reader::fail("invalid instruction ranges");

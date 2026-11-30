@@ -3,10 +3,10 @@
 #include <algorithm>
 #include <sstream>
 
+#include "fetor/vm_layout.h"
+
 namespace fetor::inspect {
 namespace {
-constexpr std::uint32_t bankSize = 65536;
-
 const mi::Value& field(const mi::Value& value, const std::string& key) {
     const auto* found = value.find(key);
     if (!found) throw std::runtime_error("Debugger reply is missing " + key);
@@ -38,7 +38,8 @@ std::string MachineView::address(std::uint64_t value) {
 }
 std::uint64_t MachineView::bigEndian(const std::vector<unsigned char>& bytes,
                                  std::size_t offset, unsigned size) {
-    if (offset > bytes.size() || size > bytes.size() - offset || size > 8)
+    if (offset > bytes.size() || size > bytes.size() - offset ||
+        size > sizeof(std::uint64_t))
         throw CommandError("Truncated VM value");
     std::uint64_t result = 0;
     for (unsigned i = 0; i < size; ++i)
@@ -64,7 +65,7 @@ std::map<std::string, std::uint64_t> MachineView::registers() {
 std::vector<unsigned char> MachineView::memory(const std::string& bank,
                                            std::uint32_t address,
                                            std::uint32_t bytes) {
-    if (address > bankSize || bytes > bankSize - address)
+    if (address > vm::bankSize || bytes > vm::bankSize - address)
         throw CommandError("Value is outside the " + bank + " bank");
     if (!bytes) return {};
     const auto reply = request_(
@@ -92,7 +93,7 @@ std::vector<unsigned char> MachineView::memory(const std::string& bank,
 }
 std::vector<DisassembledInstruction> Machine::disassemble(
     std::uint32_t begin, std::uint32_t bytes) {
-    if (begin >= bankSize || !bytes || bytes > bankSize - begin)
+    if (begin >= vm::bankSize || !bytes || bytes > vm::bankSize - begin)
         throw CommandError("Invalid disassembly range in the Code bank");
     const auto reply = session_.request("-data-disassemble -s " + address(begin) +
                                         " -e " + address(begin + bytes) +

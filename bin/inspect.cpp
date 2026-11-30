@@ -32,7 +32,7 @@ struct Options {
     std::filesystem::path binary = "build/vm/current.ptptb";
     std::vector<std::string> backend;
     std::filesystem::path sourceRoot = std::filesystem::current_path();
-    std::size_t stepLimit = 10000;
+    std::size_t stepLimit = fetor::inspect::defaultStepLimit;
     bool binarySpecified = false;
     std::optional<std::filesystem::path> input;
 };

@@ -10,14 +10,10 @@
 
 #include "fetor/location.h"
 #include "fetor/type.h"
+#include "fetor/vm_layout.h"
 
 namespace fetor::vm {
 
-inline constexpr std::uint32_t bankSize = 0x10000;
-inline constexpr std::uint32_t wordSize = 8;
-inline constexpr std::uint32_t addressSize = 4;
-inline constexpr std::uint32_t frameHeaderSize = 2 * addressSize;
-inline constexpr std::uint32_t stringDescriptorSize = 2 * addressSize;
 // The server cannot decode an instruction in the bank's very last byte.
 inline constexpr std::uint32_t codeCapacity = bankSize - 1;
 

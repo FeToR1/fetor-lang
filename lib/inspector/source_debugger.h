@@ -10,7 +10,7 @@ namespace fetor::inspect {
 class SourceDebugger : private FrameInspector {
    public:
     SourceDebugger(Machine& machine, const DebugInfo& info,
-                   std::filesystem::path root, std::size_t stepLimit = 10000)
+                   std::filesystem::path root, std::size_t stepLimit)
         : FrameInspector(machine, info),
           machine_(machine),
           info_(info),

@@ -26,6 +26,9 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 constexpr std::size_t maxLineBytes = 4 * 1024 * 1024;
+constexpr std::size_t readChunkBytes = 4 * 1024;
+constexpr auto pollInterval = 5ms;
+constexpr auto exitGracePeriod = 2s;
 
 #ifdef _WIN32
 struct Handle {
@@ -72,6 +75,8 @@ std::wstring quoted(const std::string& argument) {
                              std::to_string(GetLastError()) + ")");
 }
 #else
+constexpr int childSetupFailure = 127;
+
 struct Pipe {
     int ends[2] = {-1, -1};
     Pipe() {
@@ -165,12 +170,12 @@ Process::Process(const std::vector<std::string>& command)
         setpgid(0, 0);
         if (dup2(input.ends[0], STDIN_FILENO) < 0 ||
             dup2(output.ends[1], STDOUT_FILENO) < 0)
-            _exit(127);
+            _exit(childSetupFailure);
         for (const auto fd :
              {input.ends[0], input.ends[1], output.ends[0], output.ends[1]})
             close(fd);
         execvp(arguments[0], arguments.data());
-        _exit(127);
+        _exit(childSetupFailure);
     }
     setpgid(state_->pid, state_->pid);
     state_->input = input.ends[1];
@@ -184,20 +189,20 @@ Process::~Process() {
     try {
 #ifdef _WIN32
         state_->input.close();
-        if (!wait(2s)) {
+        if (!wait(exitGracePeriod)) {
             TerminateJobObject(state_->job.value, ERROR_CANCELLED);
-            wait(2s);
+            wait(exitGracePeriod);
         }
 #else
         if (state_->input >= 0) {
             close(state_->input);
             state_->input = -1;
         }
-        if (!wait(2s)) {
+        if (!wait(exitGracePeriod)) {
             kill(-state_->pid, SIGTERM);
-            if (!wait(2s)) {
+            if (!wait(exitGracePeriod)) {
                 kill(-state_->pid, SIGKILL);
-                wait(2s);
+                wait(exitGracePeriod);
             }
         }
 #endif
@@ -223,7 +228,7 @@ bool Process::wait(std::chrono::milliseconds timeout) {
         }
         if (result < 0 && errno != EINTR)
             throw std::runtime_error(std::strerror(errno));
-        std::this_thread::sleep_for(5ms);
+        std::this_thread::sleep_for(pollInterval);
     } while (Clock::now() < deadline);
     return false;
 #endif
@@ -264,7 +269,7 @@ std::string Process::readLine(std::chrono::milliseconds timeout) {
         }
         if (buffer_.size() > maxLineBytes)
             throw std::runtime_error("Debugger reply is too large");
-        char bytes[4096];
+        char bytes[readChunkBytes];
         bool eof = false;
 #ifdef _WIN32
         DWORD available = 0, count = 0;
@@ -281,7 +286,7 @@ std::string Process::readLine(std::chrono::milliseconds timeout) {
             buffer_.append(bytes, count);
             continue;
         } else
-            std::this_thread::sleep_for(5ms);
+            std::this_thread::sleep_for(pollInterval);
 #else
         pollfd descriptor{state_->output, POLLIN, 0};
         const auto remaining =
