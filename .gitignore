@@ -5,3 +5,4 @@ lib/frontend/gen/*
 /build/
 /.local/
 /.vscode/launch.json
+/.vscode/__pycache__/

@@ -53,7 +53,7 @@ std::string character(std::uint64_t value) {
 }
 }  // namespace
 
-std::string SourceDebugger::value(const DebugType& type, std::uint64_t word,
+std::string FrameInspector::value(const DebugType& type, std::uint64_t word,
                                   std::size_t& budget) {
     if (!type.ranks.empty()) {
         if (!word) return "null";
@@ -61,19 +61,19 @@ std::string SourceDebugger::value(const DebugType& type, std::uint64_t word,
         if (type.ranks.size() > 64) return "<array nesting limit>";
         if (!budget) return "...";
         const auto reference = static_cast<std::uint32_t>(word);
-        const auto header = machine_.memory("Data", reference, 8);
+        const auto header = memory_.memory("Data", reference, 8);
         const auto rank =
-            static_cast<std::uint32_t>(Machine::bigEndian(header, 0, 4));
+            static_cast<std::uint32_t>(MachineView::bigEndian(header, 0, 4));
         const auto total =
-            static_cast<std::uint32_t>(Machine::bigEndian(header, 4, 4));
+            static_cast<std::uint32_t>(MachineView::bigEndian(header, 4, 4));
         if (!rank || rank != type.ranks.back() || rank > 8191 || total > 8192)
             throw CommandError("Invalid array shape");
         const auto dimensions =
-            machine_.memory("Data", reference + 8, rank * 4);
+            memory_.memory("Data", reference + 8, rank * 4);
         std::vector<std::uint32_t> shape;
         for (std::uint32_t i = 0; i < rank; ++i)
             shape.push_back(static_cast<std::uint32_t>(
-                Machine::bigEndian(dimensions, i * 4, 4)));
+                MachineView::bigEndian(dimensions, i * 4, 4)));
         std::uint64_t product = 0;
         if (std::find(shape.begin(), shape.end(), 0) == shape.end()) {
             product = 1;
@@ -86,7 +86,7 @@ std::string SourceDebugger::value(const DebugType& type, std::uint64_t word,
         if (product != total)
             throw CommandError("Array dimensions do not match its size");
         const auto cells =
-            machine_.memory("Data", reference + 8 + rank * 4, total * 8);
+            memory_.memory("Data", reference + 8 + rank * 4, total * 8);
         auto elementType = type;
         elementType.ranks.pop_back();
         std::vector<std::uint32_t> indices(rank, 0);
@@ -117,7 +117,7 @@ std::string SourceDebugger::value(const DebugType& type, std::uint64_t word,
                 result += '[';
             } else {
                 result +=
-                    value(elementType, Machine::bigEndian(cells, cell++ * 8, 8),
+                    value(elementType, MachineView::bigEndian(cells, cell++ * 8, 8),
                           budget);
                 ++indices[depth];
             }
@@ -144,11 +144,80 @@ std::string SourceDebugger::value(const DebugType& type, std::uint64_t word,
         const auto reference = static_cast<std::uint32_t>(word >> 32);
         const auto size = static_cast<std::uint32_t>(word);
         const auto bytes =
-            machine_.memory(reference & 0x80000000 ? "Data" : "Constants",
+            memory_.memory(reference & 0x80000000 ? "Data" : "Constants",
                             reference & 0x7fffffff, size);
         return quoteText({bytes.begin(), bytes.end()});
     }
     throw CommandError("Unsupported debug type: " + type.name());
+}
+
+Frame FrameInspector::current() {
+    const auto registers = memory_.registers();
+    if (!registers.count("PC") || !registers.count("FP"))
+        throw CommandError("VM did not report PC and FP");
+    Frame result;
+    result.pc = static_cast<std::uint32_t>(registers.at("PC"));
+    result.fp = static_cast<std::uint32_t>(registers.at("FP"));
+    result.function = debug_.functionAt(result.pc);
+    result.instruction = debug_.instructionAt(result.pc);
+    return result;
+}
+
+std::vector<Frame> FrameInspector::frames() {
+    std::vector<Frame> result;
+    auto frame = current();
+    while (frame.function) {
+        result.push_back(frame);
+        if (frame.fp < 8) throw CommandError("Invalid frame chain");
+        const auto header = memory_.memory("Data", frame.fp - 8, 8);
+        const auto previous =
+            static_cast<std::uint32_t>(MachineView::bigEndian(header, 0, 4));
+        const auto pc =
+            static_cast<std::uint32_t>(MachineView::bigEndian(header, 4, 4));
+        if (!previous) break;
+        if (previous >= frame.fp) throw CommandError("Invalid caller frame");
+        frame = {debug_.functionAt(pc), debug_.instructionAt(pc), pc, previous};
+    }
+    return result;
+}
+
+std::vector<Binding> FrameInspector::visible(const Frame& frame) const {
+    std::vector<Binding> result;
+    if (!frame.function) return result;
+    const auto* visibleIds =
+        debug_.version >= 3 && frame.instruction && frame.instruction->expression
+            ? &frame.function->expressions.at(*frame.instruction->expression).visible
+            : nullptr;
+    const auto add = [&](const auto& variables, bool argument) {
+        for (const auto& variable : variables)
+            if (visibleIds ? std::find(visibleIds->begin(), visibleIds->end(),
+                                      variable.id) != visibleIds->end()
+                           : argument)
+                result.push_back({&variable, argument});
+    };
+    add(frame.function->parameters, true);
+    add(frame.function->locals, false);
+    return result;
+}
+
+std::string FrameInspector::read(const Frame& frame, Binding binding) {
+    const auto& variable = *binding.variable;
+    if (!binding.argument &&
+        (!frame.instruction ||
+         std::find(frame.instruction->initialized.begin(),
+                   frame.instruction->initialized.end(), variable.id) ==
+             frame.instruction->initialized.end()))
+        return "<may be uninitialized>";
+    const auto address = static_cast<std::int64_t>(frame.fp) + variable.slot;
+    if (address < 0 || address > 65528) return "<invalid frame slot>";
+    try {
+        const auto bytes =
+            memory_.memory("Data", static_cast<std::uint32_t>(address), 8);
+        std::size_t budget = 8192;
+        return value(variable.type, MachineView::bigEndian(bytes, 0, 8), budget);
+    } catch (const CommandError& error) {
+        return std::string("<unavailable: ") + error.what() + ">";
+    }
 }
 
 void SourceDebugger::variables(std::ostream& output, bool parameters,
@@ -157,53 +226,20 @@ void SourceDebugger::variables(std::ostream& output, bool parameters,
     if (!frame.function) throw CommandError("No current source function");
     if (!parameters && info_.version < 3)
         throw CommandError("Rebuild the binary for variable scope information");
-    std::vector<std::uint32_t> visible;
-    if (frame.instruction && frame.instruction->expression)
-        visible = frame.function->expressions.at(*frame.instruction->expression)
-                      .visible;
-    else
+    auto bindings = parameters ? std::vector<Binding>{} : visible(frame);
+    if (parameters)
         for (const auto& parameter : frame.function->parameters)
-            visible.push_back(parameter.id);
-    const auto contains = [](const auto& ids, auto id) {
-        return std::find(ids.begin(), ids.end(), id) != ids.end();
-    };
+            bindings.push_back({&parameter, true});
     bool shown = false;
-    const auto show = [&](const DebugVariable& variable, bool argument) {
-        if (!name.empty() && variable.name != name) return;
-        if (!parameters && !contains(visible, variable.id)) return;
+    for (const auto binding : bindings) {
+        const auto& variable = *binding.variable;
+        if (name.empty() ? !parameters && binding.argument : variable.name != name)
+            continue;
         shown = true;
         output << variable.name;
         if (name.empty()) output << ": " << variable.type.name();
-        output << " = ";
-        if (!argument &&
-            (!frame.instruction ||
-             !contains(frame.instruction->initialized, variable.id))) {
-            output << "<may be uninitialized>\n";
-            return;
-        }
-        const auto address =
-            static_cast<std::int64_t>(frame.fp) + variable.slot;
-        if (address < 0 || address > 65528) {
-            output << "<invalid frame slot>\n";
-            return;
-        }
-        try {
-            const auto bytes =
-                machine_.memory("Data", static_cast<std::uint32_t>(address), 8);
-            std::size_t budget = 8192;
-            output << value(variable.type, Machine::bigEndian(bytes, 0, 8),
-                            budget)
-                   << '\n';
-        } catch (const CommandError& error) {
-            output << "<unavailable: " << error.what() << ">\n";
-        }
-    };
-    if (parameters || !name.empty())
-        for (const auto& variable : frame.function->parameters)
-            show(variable, true);
-    if (!parameters)
-        for (const auto& variable : frame.function->locals)
-            show(variable, false);
+        output << " = " << read(frame, binding) << '\n';
+    }
     if (!shown) {
         if (!name.empty())
             throw CommandError("Variable is not visible: " + name);

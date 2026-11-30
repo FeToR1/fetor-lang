@@ -9,6 +9,7 @@
 #include "console.h"
 #include "debug_info.h"
 #include "machine.h"
+#include "mi_symbols.h"
 #include "session.h"
 
 namespace {
@@ -318,6 +319,46 @@ void checkShadow(const std::string& executable) {
             "Shadowed variables must resolve through lexical binding IDs");
 }
 
+void checkMiSymbols() {
+    auto debug = symbols();
+    DebugFunction callee{};
+    callee.name = "callee";
+    callee.entry = 0x70;
+    callee.end = 0x71;
+    debug.functions.push_back(callee);
+    std::istringstream input(
+        "1 5-stack-list-frames 0 1000\n"
+        "^done,register-names=[\"PC\",\"FP\"]\n"
+        "^done,register-values=[{number=\"0\",value=\"0x16\"},"
+        "{number=\"1\",value=\"0x8\"}]\n"
+        "^done,memory=[{begin=\"0x0\",contents=\"0000000000000006\"}]\n"
+        "^done,stack=[frame={file=\"debug.asm\",line=\"12\"}]\n"
+        "1 6-stack-list-variables 0\n"
+        "1 7-var-create - * \"x\"\n"
+        "^done,memory=[{begin=\"0x8\",contents=\"0000000000000014\"}]\n"
+        "2 8-stack-list-frames 0 1000\n"
+        "^done,register-values=[{number=\"0\",value=\"0x70\"},"
+        "{number=\"1\",value=\"0x30\"}]\n"
+        "^done,memory=[{begin=\"0x28\",contents=\"0000000800000043\"}]\n"
+        "^done,memory=[{begin=\"0x0\",contents=\"0000000000000006\"}]\n"
+        "^done,stack=[frame={file=\"debug.asm\",line=\"20\"}]\n"
+        "2 9-stack-select-frame 1\n"
+        "2 10-var-create - * \"x\"\n"
+        "^done,memory=[{begin=\"0x8\",contents=\"000000000000002a\"}]\n");
+    std::ostringstream output;
+    serveSymbols(debug, input, output);
+    const auto replies = output.str();
+    for (const auto* expected :
+         {"5^done,stack=[frame={level=\"0\",addr=\"0x16\",func=\"main\","
+          "file=\"debug.asm\",line=\"12\"}]",
+          "6^done,variables=[{name=\"x\"}]",
+          "7^done,name=\"fetor1\",numchild=\"0\",value=\"20\",type=\"int\"",
+          "frame={level=\"1\",addr=\"0x43\",func=\"main\",file=\"main.fed\",fullname=",
+          "10^done,name=\"fetor2\",numchild=\"0\",value=\"42\",type=\"int\""})
+        require(replies.find(expected) != std::string::npos,
+                std::string("Missing MI response: ") + expected + "\n" + replies);
+}
+
 void checkTemporaryPoints(const std::string& executable) {
     auto debug = symbols();
     DebugFunction caller;
@@ -347,6 +388,7 @@ int main(int argc, char** argv) {
         const auto executable = std::filesystem::absolute(argv[0]).u8string();
         checkValues(executable);
         checkShadow(executable);
+        checkMiSymbols();
         checkTemporaryPoints(executable);
         const auto debug = symbols();
         std::ostringstream output;

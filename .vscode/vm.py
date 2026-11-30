@@ -10,6 +10,8 @@ import subprocess
 import sys
 import time
 
+from mi_bridge import MiBridge
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build/vm"
 TIMEOUT, POLL, STARTUP, ASSEMBLY = 30, 2, 45, 120
@@ -100,11 +102,13 @@ class Remote:
             download.unlink(missing_ok=True)
         return OUT / "current.ptptb"
 
-    def run(self, binary, debug=False, input_file=None):
+    def run(self, binary, debug=False, input_file=None, *, gdb_compat=False):
         binary = binary.resolve(strict=True)
         name = ("MachineDebugBinary" if debug else "ExecuteBinary") + ("WithInput" if input_file else "WithInteractiveInput")
         if input_file is not None:
             input_file = input_file.resolve(strict=True)
+            if not input_file.is_file():
+                raise RuntimeError(f"Program input must be a file: {input_file}")
         for file in ("last-run-status.log", "last-run-stderr.txt", "last-run-id.txt"):
             (OUT / file).write_text("", "utf-8")
         self.tell("Connecting to RemoteTasks...")
@@ -115,8 +119,10 @@ class Remote:
                 "finishMnemonicName", "hlt", "stdinRegStName", "IO", "stdoutRegStName", "IO"]
         if input_file is not None:
             args += ["inputFile", str(input_file)]
-        # Inherit standard streams directly: no relay threads, encoding or buffering.
-        process = subprocess.Popen(self.command + args, cwd=ROOT, env=self.env)
+        pipe = subprocess.PIPE if gdb_compat else None
+        process = subprocess.Popen(self.command + args, cwd=ROOT, env=self.env,
+                                   stdin=pipe, stdout=pipe)
+        bridge = None
         task, failures, started, notice = None, 0, time.monotonic(), 30
 
         def discover():
@@ -126,6 +132,8 @@ class Remote:
             return next(iter(new.items()), (None, (None, 0)))
 
         try:
+            if gdb_compat:
+                bridge = MiBridge(process, binary, ROOT)
             while True:
                 try:
                     code = process.wait(timeout=POLL)
@@ -170,6 +178,8 @@ class Remote:
             if process.poll() is None:
                 process.kill()
             process.wait()
+            if bridge is not None:
+                bridge.close()
 
 
 def main(argv=None):
@@ -189,10 +199,16 @@ def main(argv=None):
             ctypes.windll.kernel32.SetConsoleOutputCP(65001)
         remote = Remote()
         file = args.file or OUT / "current.ptptb"
+        gdb_compat = args.action == "debug" and "--interpreter=mi" in extra
+        if args.action == "debug" and str(file).endswith(".ptptb --interpreter=mi"):
+            # cppdbg can quote the binary path and the MI flag as one argument.
+            file = Path(str(file).removesuffix(" --interpreter=mi"))
+            gdb_compat = True
         if args.action == "assemble" or file.suffix == ".asm":
             file = remote.assemble(file)
         if args.action != "assemble":
-            remote.run(file, debug=args.action == "debug", input_file=args.input)
+            remote.run(file, debug=args.action == "debug", input_file=args.input,
+                       gdb_compat=gdb_compat)
         return 0
     except (OSError, ValueError, RuntimeError) as error:
         print(f"\n[FETOR] {error}", file=sys.stderr, flush=True)

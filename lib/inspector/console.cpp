@@ -1,5 +1,6 @@
 #include "console.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <iomanip>
 #include <istream>
@@ -13,15 +14,10 @@
 namespace fetor::inspect {
 namespace {
 std::uint32_t number(const std::string& text) {
-    if (text.empty() || text[0] == '-' || text[0] == '+')
-        throw std::invalid_argument("Expected a non-negative number");
-    const bool hex = text.rfind("0x", 0) == 0 || text.rfind("0X", 0) == 0;
-    std::size_t end = 0;
     try {
-        const auto value = std::stoull(text, &end, hex ? 16 : 10);
-        if (end != text.size() ||
-            value > std::numeric_limits<std::uint32_t>::max())
-            throw std::invalid_argument("Expected a 32-bit address or count");
+        const auto value = Machine::integer(text);
+        if (value > std::numeric_limits<std::uint32_t>::max())
+            throw std::out_of_range("Expected a 32-bit address or count");
         return static_cast<std::uint32_t>(value);
     } catch (const std::out_of_range&) {
         throw std::invalid_argument("Number exceeds 32 bits");
@@ -31,29 +27,14 @@ std::uint32_t number(const std::string& text) {
     }
 }
 
-std::string address(std::uint32_t value) {
-    std::ostringstream result;
-    result << "0x" << std::hex << value;
-    return result.str();
-}
-
-const mi::Value& field(const mi::Value& value, const std::string& key) {
-    const auto* found = value.find(key);
-    if (!found) throw std::runtime_error("Debugger reply is missing " + key);
-    return *found;
-}
-
-void stopped(const Session& session, std::ostream& output) {
-    if (session.finished()) {
+void stopped(const Machine& machine, std::ostream& output) {
+    if (machine.finished()) {
         output << "Program finished.\n";
-    } else if (session.stop()) {
-        const auto& value = session.stop()->value;
-        const auto* frame = value.find("frame");
+    } else if (const auto stop = machine.stop()) {
         output << "Stopped";
-        if (frame) output << " at " << frame->get("addr");
-        const auto signal = value.get("signal-name");
-        if (!signal.empty() && signal != "SIGTRAP")
-            output << " (" << signal << ')';
+        if (stop->address) output << " at " << Machine::address(*stop->address);
+        if (!stop->signal.empty() && stop->signal != "SIGTRAP")
+            output << " (" << stop->signal << ')';
         output << ".\n";
     }
 }
@@ -85,7 +66,7 @@ void help(std::ostream& output) {
            "Numbers may be decimal or hexadecimal (0x...).\n";
 }
 
-bool execute(Session& session, const std::vector<std::string>& words,
+bool execute(const std::vector<std::string>& words,
              std::ostream& output, SourceDebugger* source, Machine& machine) {
     const auto& command = words[0];
     const auto count = [&](std::size_t expected) {
@@ -104,34 +85,27 @@ bool execute(Session& session, const std::vector<std::string>& words,
                command == "continue" || command == "c" ||
                command == "interrupt") {
         count(1);
-        if (!session.started() && command != "run" && command != "interrupt")
+        if (!machine.started() && command != "run" && command != "interrupt")
             throw CommandError(
                 "Run to a breakpoint first; use break 0, run, then step");
-        if (command == "interrupt" && !session.running())
+        if (command == "interrupt" && !machine.running())
             throw CommandError("Program is already stopped");
-        if (session.running() && command != "interrupt")
+        if (machine.running() && command != "interrupt")
             throw CommandError("Program is still running; use interrupt");
-        const auto operation = command == "run" ? "-exec-run"
-                               : command == "step" || command == "s"
-                                   ? "-exec-next-instruction"
-                               : command == "interrupt" ? "-exec-interrupt"
-                                                        : "-exec-continue";
-        session.request(operation, true);
-        stopped(session, output);
-        if (source && !session.finished()) source->where(output, 0);
+        if (command == "run")
+            machine.run();
+        else if (command == "step" || command == "s")
+            machine.step();
+        else if (command == "interrupt")
+            machine.interrupt();
+        else
+            machine.resume();
+        stopped(machine, output);
+        if (source && !machine.finished()) source->where(output, 0);
     } else if (command == "regs") {
         count(1);
-        const auto names = session.request("-data-list-register-names");
-        const auto values = session.request("-data-list-register-values x");
-        const auto& list = field(names.value, "register-names").children;
-        for (const auto& value :
-             field(values.value, "register-values").children) {
-            const auto index = number(value.get("number"));
-            const auto name =
-                index < list.size() ? list[index].text : std::to_string(index);
-            if (!name.empty())
-                output << name << " = " << value.get("value") << '\n';
-        }
+        for (const auto& [name, value] : machine.registers())
+            output << name << " = " << Machine::address(value) << '\n';
     } else if (command == "mem" || command == "disasm") {
         count(command == "mem" ? 4 : 3);
         const auto begin = number(words[words.size() - 2]);
@@ -139,55 +113,46 @@ bool execute(Session& session, const std::vector<std::string>& words,
         if (!bytes || bytes > std::numeric_limits<std::uint32_t>::max() - begin)
             throw std::invalid_argument("Invalid memory range");
         if (command == "mem") {
-            const auto record = session.request(
-                "-data-read-memory-bytes -bank " + mi::quote(words[1]) + " " +
-                address(begin) + " " + std::to_string(bytes));
-            for (const auto& block : field(record.value, "memory").children) {
-                const auto contents = block.get("contents");
-                const auto base = number(block.get("begin"));
-                for (std::size_t offset = 0; offset < contents.size();
-                     offset += 32) {
-                    output << address(base +
-                                      static_cast<std::uint32_t>(offset / 2))
-                           << ":";
-                    for (std::size_t i = offset;
-                         i + 1 < contents.size() && i < offset + 32; i += 2)
-                        output << ' ' << contents.substr(i, 2);
-                    output << '\n';
+            const auto contents = machine.memory(words[1], begin, bytes);
+            constexpr char hex[] = "0123456789abcdef";
+            for (std::size_t offset = 0; offset < contents.size();
+                 offset += 16) {
+                output << Machine::address(begin + offset) << ':';
+                const auto end = std::min(offset + 16, contents.size());
+                for (auto i = offset; i < end; ++i) {
+                    const auto byte = contents[i];
+                    output << ' ' << hex[byte >> 4] << hex[byte & 0xf];
                 }
+                output << '\n';
             }
         } else {
-            const auto record =
-                session.request("-data-disassemble -s " + address(begin) +
-                                " -e " + address(begin + bytes) + " -- 0");
-            for (const auto& instruction :
-                 field(record.value, "asm_insns").children)
-                output << instruction.get("address") << "  "
-                       << instruction.get("inst") << '\n';
+            for (const auto& instruction : machine.disassemble(begin, bytes))
+                output << Machine::address(instruction.address) << "  "
+                       << instruction.text << '\n';
         }
     } else if (command == "break") {
         count(2);
-        // The VM expects a numeric expression, without GDB's leading '*'.
         const auto target = number(words[1]);
         const auto id = machine.addBreakpoint(target);
-        output << "Breakpoint " << id << " at " << address(target) << ".\n";
+        output << "Breakpoint " << id << " at " << Machine::address(target)
+               << ".\n";
     } else if (command == "breaks") {
         count(1);
-        const auto record = session.request("-break-list");
-        const auto& rows =
-            field(field(record.value, "BreakpointTable"), "body").children;
+        const auto rows = machine.breakpoints();
         if (rows.empty()) output << "No breakpoints.\n";
         for (const auto& breakpoint : rows)
-            output << breakpoint.get("number") << "  " << breakpoint.get("addr")
-                   << "  "
-                   << (breakpoint.get("enabled") == "y" ? "enabled"
-                                                        : "disabled")
+            output << breakpoint.id << "  "
+                   << Machine::address(breakpoint.address)
+                   << "  " << (breakpoint.enabled ? "enabled" : "disabled")
                    << '\n';
     } else if (command == "delete" || command == "enable" ||
                command == "disable") {
         count(2);
-        session.request("-break-" + command + " " +
-                        std::to_string(number(words[1])));
+        const auto id = number(words[1]);
+        if (command == "delete")
+            machine.removeBreakpoint(id);
+        else
+            machine.setBreakpointEnabled(id, command == "enable");
         output << "OK.\n";
     } else
         throw std::invalid_argument("Unknown command; use help");
@@ -217,7 +182,7 @@ void console(Session& session, std::istream& input, std::ostream& output,
         while (parser >> std::quoted(word)) words.push_back(word);
         if (words.empty()) continue;
         try {
-            active = execute(session, words, output,
+            active = execute(words, output,
                              source ? &*source : nullptr, machine);
         } catch (const CommandError& error) {
             output << "Error: " << error.what() << '\n';

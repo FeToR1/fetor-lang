@@ -13,6 +13,7 @@
 
 #include "console.h"
 #include "debug_info.h"
+#include "mi_symbols.h"
 #include "session.h"
 
 namespace {
@@ -102,6 +103,16 @@ int main(int argc, char** argv) {
         return 0;
     }
     try {
+        if (argc == 3 && std::string(argv[1]) == "--mi-symbols") {
+            const auto debug = fetor::inspect::DebugInfo::load(
+                std::filesystem::u8path(argv[2]));
+            if (debug)
+                fetor::inspect::serveSymbols(*debug, std::cin, std::cout);
+            else
+                std::cerr << "[FETOR] Missing fetor_debug. Recompile the .fed "
+                             "sources for named frames and locals.\n";
+            return 0;
+        }
         auto options = parse(argc, argv);
         std::optional<fetor::inspect::DebugInfo> debug;
         if (options.input && !options.backend.empty())

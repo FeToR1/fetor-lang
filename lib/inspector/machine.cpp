@@ -5,6 +5,8 @@
 
 namespace fetor::inspect {
 namespace {
+constexpr std::uint32_t bankSize = 65536;
+
 const mi::Value& field(const mi::Value& value, const std::string& key) {
     const auto* found = value.find(key);
     if (!found) throw std::runtime_error("Debugger reply is missing " + key);
@@ -18,7 +20,7 @@ unsigned digit(char value) {
 }
 }  // namespace
 
-std::uint64_t Machine::integer(const std::string& value) {
+std::uint64_t MachineView::integer(const std::string& value) {
     if (value.empty() || value[0] == '-' || value[0] == '+')
         throw std::invalid_argument("Expected a non-negative number");
     std::size_t end = 0;
@@ -29,12 +31,12 @@ std::uint64_t Machine::integer(const std::string& value) {
         throw std::invalid_argument("Invalid number: " + value);
     return result;
 }
-std::string Machine::address(std::uint32_t value) {
+std::string MachineView::address(std::uint64_t value) {
     std::ostringstream output;
     output << "0x" << std::hex << value;
     return output.str();
 }
-std::uint64_t Machine::bigEndian(const std::vector<unsigned char>& bytes,
+std::uint64_t MachineView::bigEndian(const std::vector<unsigned char>& bytes,
                                  std::size_t offset, unsigned size) {
     if (offset > bytes.size() || size > bytes.size() - offset || size > 8)
         throw CommandError("Truncated VM value");
@@ -43,33 +45,31 @@ std::uint64_t Machine::bigEndian(const std::vector<unsigned char>& bytes,
         result = (result << 8) | bytes[offset + i];
     return result;
 }
-std::map<std::string, std::uint64_t> Machine::registers() {
+std::map<std::string, std::uint64_t> MachineView::registers() {
     if (registerNames_.empty()) {
-        const auto reply = session_.request("-data-list-register-names");
+        const auto reply = request_("-data-list-register-names");
         for (const auto& name : field(reply.value, "register-names").children)
             registerNames_.push_back(name.text);
     }
-    const auto reply = session_.request("-data-list-register-values x");
+    const auto reply = request_("-data-list-register-values x");
     std::map<std::string, std::uint64_t> result;
     for (const auto& value : field(reply.value, "register-values").children) {
         const auto id = integer(value.get("number"));
-        if (id < registerNames_.size())
-            result[registerNames_[id]] = integer(value.get("value"));
+        const auto name = id < registerNames_.size() ? registerNames_[id]
+                                                    : std::to_string(id);
+        if (!name.empty()) result[name] = integer(value.get("value"));
     }
-    if (!result.count("PC") || !result.count("FP"))
-        throw CommandError("VM did not report PC and FP");
     return result;
 }
-std::vector<unsigned char> Machine::memory(const std::string& bank,
+std::vector<unsigned char> MachineView::memory(const std::string& bank,
                                            std::uint32_t address,
                                            std::uint32_t bytes) {
-    constexpr std::uint32_t bankSize = 65536;
     if (address > bankSize || bytes > bankSize - address)
         throw CommandError("Value is outside the " + bank + " bank");
     if (!bytes) return {};
-    const auto reply = session_.request(
+    const auto reply = request_(
         "-data-read-memory-bytes -bank " + mi::quote(bank) + " " +
-        Machine::address(address) + " " + std::to_string(bytes));
+        MachineView::address(address) + " " + std::to_string(bytes));
     std::vector<unsigned char> result(bytes);
     std::vector<bool> read(bytes, false);
     for (const auto& block : field(reply.value, "memory").children) {
@@ -88,6 +88,22 @@ std::vector<unsigned char> Machine::memory(const std::string& bank,
     }
     if (std::find(read.begin(), read.end(), false) != read.end())
         throw CommandError("Memory is not fully readable");
+    return result;
+}
+std::vector<DisassembledInstruction> Machine::disassemble(
+    std::uint32_t begin, std::uint32_t bytes) {
+    if (begin >= bankSize || !bytes || bytes > bankSize - begin)
+        throw CommandError("Invalid disassembly range in the Code bank");
+    const auto reply = session_.request("-data-disassemble -s " + address(begin) +
+                                        " -e " + address(begin + bytes) +
+                                        " -- 0");
+    std::vector<DisassembledInstruction> result;
+    for (const auto& row : field(reply.value, "asm_insns").children) {
+        const auto pc = integer(row.get("address"));
+        if (pc < begin || pc >= begin + bytes)
+            throw CommandError("Invalid instruction address in VM reply");
+        result.push_back({static_cast<std::uint32_t>(pc), row.get("inst")});
+    }
     return result;
 }
 std::vector<Breakpoint> Machine::breakpoints() {
@@ -121,5 +137,15 @@ bool Machine::trapped() const {
     if (!session_.stop()) return false;
     const auto signal = session_.stop()->value.get("signal-name");
     return signal.empty() || signal == "SIGTRAP";
+}
+std::optional<Stop> Machine::stop() const {
+    if (!session_.stop()) return std::nullopt;
+    const auto& value = session_.stop()->value;
+    Stop result{std::nullopt, value.get("signal-name")};
+    if (const auto* frame = value.find("frame")) {
+        const auto pc = frame->get("addr");
+        if (!pc.empty()) result.address = static_cast<std::uint32_t>(integer(pc));
+    }
+    return result;
 }
 }  // namespace fetor::inspect

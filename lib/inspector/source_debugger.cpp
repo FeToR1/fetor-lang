@@ -82,16 +82,6 @@ bool executable(const DebugInfo& info, const DebugFunction& function,
 }
 }  // namespace
 
-Frame SourceDebugger::current() {
-    const auto registers = machine_.registers();
-    Frame result;
-    result.pc = static_cast<std::uint32_t>(registers.at("PC"));
-    result.fp = static_cast<std::uint32_t>(registers.at("FP"));
-    result.function = info_.functionAt(result.pc);
-    result.instruction = info_.instructionAt(result.pc);
-    return result;
-}
-
 void SourceDebugger::where(std::ostream& output, unsigned radius) {
     if (machine_.finished()) {
         output << "Program finished.\n";
@@ -190,27 +180,6 @@ void SourceDebugger::start() {
         machine_.resume();
     } else
         machine_.run();
-}
-
-std::vector<Frame> SourceDebugger::frames() {
-    std::vector<Frame> result;
-    auto frame = current();
-    std::set<std::uint32_t> seen;
-    while (frame.function) {
-        result.push_back(frame);
-        if (frame.fp < 8 || !seen.insert(frame.fp).second)
-            throw CommandError("Invalid frame chain");
-        const auto header = machine_.memory("Data", frame.fp - 8, 8);
-        const auto previous =
-            static_cast<std::uint32_t>(Machine::bigEndian(header, 0, 4));
-        const auto pc =
-            static_cast<std::uint32_t>(Machine::bigEndian(header, 4, 4));
-        if (!previous) break;
-        if (previous >= frame.fp) throw CommandError("Invalid caller frame");
-        frame = {info_.functionAt(pc), info_.instructionAt(pc), pc, previous};
-    }
-    std::reverse(result.begin(), result.end());
-    return result;
 }
 
 void SourceDebugger::next() {
@@ -326,9 +295,10 @@ bool SourceDebugger::execute(const std::vector<std::string>& words,
     } else if (command == "bt") {
         count(1);
         const auto stack = frames();
-        for (std::size_t i = 0; i < stack.size(); ++i) {
-            output << '#' << i << ' ' << stack[i].function->name << '(';
-            const auto& arguments = stack[i].function->parameters;
+        std::size_t index = 0;
+        for (auto frame = stack.rbegin(); frame != stack.rend(); ++frame) {
+            output << '#' << index++ << ' ' << frame->function->name << '(';
+            const auto& arguments = frame->function->parameters;
             for (std::size_t j = 0; j < arguments.size(); ++j) {
                 if (j) output << ", ";
                 output << arguments[j].name << " as "
