@@ -88,7 +88,6 @@ void checkListing() {
                 "    casti32 [FP+8], [FP+0]\n"
                 "    setrv64 [FP+8]\n"
                 "    ret\n"
-                "main_end:\n"
                 "\n[section name=literals, bank=Constants, start=0]\n"
                 "const_0: dq 0x14\n"
                 "const_1: dq 0x16\n"

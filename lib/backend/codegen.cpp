@@ -66,7 +66,7 @@ class Lowerer {
         vm::FunctionDebugInfo debug{function.name,
                                     function.returnType,
                                     entryLabel(function.name),
-                                    {function.name + "_end"},
+                                    {},
                                     {graph_->sourceName, function.location}};
         locals_.clear();
         frameBytes_ = 0;
@@ -117,7 +117,7 @@ class Lowerer {
                        graph_->blocks[id].terminator);
             currentExpression_.reset();
         }
-        begin(debug.end);
+        debug.lastFragment = program_.code.size() - 1;
         std::get<vm::Enter>(program_.code[entry].instructions[0].data).bytes =
             frameBytes_;
         debug.frameBytes = frameBytes_;

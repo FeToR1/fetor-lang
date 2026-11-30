@@ -22,6 +22,7 @@ void require(bool condition, const std::string& message) {
 struct Payload {
     std::map<std::string, std::uint32_t> labels;
     std::vector<unsigned char> bytes;
+    std::uint32_t codeEnd = 0;
 };
 
 // Resolve the emitted db/dd directives independently of the format writer.
@@ -65,10 +66,15 @@ Payload assembleMetadata(const Program& program, const std::string& listing) {
                 const auto first = value.find_first_not_of(' ');
                 require(first != std::string::npos, "Empty debug field");
                 value.erase(0, first);
-                const auto label = result.labels.find(value);
-                const auto number = label != result.labels.end()
-                                        ? label->second
-                                        : std::stoull(value, nullptr, 0);
+                const auto plus = value.find(" + ");
+                const auto label = result.labels.find(value.substr(0, plus));
+                auto number = label != result.labels.end()
+                                  ? label->second
+                                  : std::stoull(value, nullptr, 0);
+                if (plus != std::string::npos) {
+                    require(label != result.labels.end(), "Unknown offset base");
+                    number += std::stoull(value.substr(plus + 3));
+                }
                 if (kind == "db") {
                     require(number <= 255, "Byte field exceeds its width");
                     result.bytes.push_back(static_cast<unsigned char>(number));
@@ -84,6 +90,7 @@ Payload assembleMetadata(const Program& program, const std::string& listing) {
     }
     require(instruction == sizes.size() && !result.bytes.empty(),
             "Listing must contain all instructions and its debug section");
+    result.codeEnd = pc;
     return result;
 }
 
@@ -164,18 +171,28 @@ void checkSection(bool optimized) {
     std::ostringstream output;
     writeAssembly(program, output);
     const auto payload = assembleMetadata(program, output.str());
+    require(payload.labels.size() == program.code.size() &&
+                output.str().find("__fetor_pc_") == std::string::npos &&
+                output.str().find("main_end:") == std::string::npos &&
+                output.str().find("helper_end:") == std::string::npos,
+            "Debug information must reuse the program's code labels");
     Reader reader(payload.bytes);
     require(reader.bytes(8) == "FETORDBG" && reader.word() == 3 &&
                 reader.word() == program.debug.functions.size(),
             "Debug section must identify its format and function count");
     const auto instructionCount = reader.word();
-    for (const auto& function : program.debug.functions) {
+    for (std::size_t i = 0; i < program.debug.functions.size(); ++i) {
+        const auto& function = program.debug.functions[i];
+        const auto end = i + 1 < program.debug.functions.size()
+                             ? payload.labels.at(
+                                   program.debug.functions[i + 1].entry.name)
+                             : payload.codeEnd;
         require(reader.text() == function.name,
                 "Missing serialized function name");
         reader.type(function.returnType);
         reader.origin(function.origin);
         require(reader.word() == payload.labels.at(function.entry.name) &&
-                    reader.word() == payload.labels.at(function.end.name) &&
+                    reader.word() == end &&
                     reader.word() == function.frameBytes &&
                     reader.word() == function.parameters.size() &&
                     reader.word() == function.locals.size() &&

@@ -258,19 +258,14 @@ struct AssemblyWriter {
 void writeAssembly(const Program& program, std::ostream& destination) {
     std::ostringstream output;
     output << "[section name=program, bank=Code, start=0]\n";
-    const bool debug = !program.debug.functions.empty();
-    std::size_t instructionIndex = 0;
     for (const auto& fragment : program.code) {
         output << fragment.name << ":\n";
         for (const auto& instruction : fragment.instructions) {
-            if (debug)
-                output << detail::instructionLabel(instructionIndex++) << ":\n";
             output << "    ";
             std::visit(AssemblyWriter{output}, instruction.data);
             output << '\n';
         }
     }
-    if (debug) output << detail::instructionLabel(instructionIndex) << ":\n";
     if (!program.constants.empty()) {
         output << "\n[section name=literals, bank=Constants, start=0]\n";
         for (const auto& constant : program.constants)

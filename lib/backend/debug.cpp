@@ -21,8 +21,10 @@ class Writer {
             throw std::overflow_error("Debug value exceeds a 32-bit field");
         output_ << "    dd " << value << '\n';
     }
-    void label(const CodeLabel& value) {
-        output_ << "    dd " << value.name << '\n';
+    void address(const std::string& label, std::uint64_t offset = 0) {
+        output_ << "    dd " << label;
+        if (offset) output_ << " + " << offset;
+        output_ << '\n';
     }
     void bytes(const std::string& value) {
         constexpr std::size_t perLine = 16;
@@ -63,12 +65,15 @@ class Writer {
         word(values.size());
         for (const auto value : values) word(value);
     }
-    void function(const FunctionDebugInfo& value) {
+    void function(const FunctionDebugInfo& value, const CodeFragment& tail) {
         text(value.name);
         type(value.returnType);
         origin(value.origin);
-        label(value.entry);
-        label(value.end);
+        address(value.entry.name);
+        std::uint64_t tailBytes = 0;
+        for (const auto& instruction : tail.instructions)
+            tailBytes += instructionSize(instruction);
+        address(tail.name, tailBytes);
         word(value.frameBytes);
         word(value.parameters.size());
         word(value.locals.size());
@@ -77,7 +82,7 @@ class Writer {
         for (const auto& local : value.locals) variable(local);
         for (const auto& expression : value.expressions) {
             origin(expression.origin);
-            label(expression.entry);
+            address(expression.entry.name);
             ids(expression.visible);
         }
     }
@@ -100,17 +105,18 @@ void writeDebugSection(const Program& program, std::ostream& output) {
     writer.word(program.debug.functions.size());
     writer.word(count);
     for (const auto& function : program.debug.functions)
-        writer.function(function);
-    std::size_t index = 0;
-    for (const auto& fragment : program.code)
+        writer.function(function, program.code.at(function.lastFragment));
+    for (const auto& fragment : program.code) {
+        std::uint64_t offset = 0;
         for (const auto& instruction : fragment.instructions) {
-            writer.label({instructionLabel(index)});
-            writer.label({instructionLabel(index + 1)});
+            writer.address(fragment.name, offset);
+            offset += instructionSize(instruction);
+            writer.address(fragment.name, offset);
             writer.word(instruction.expression ? *instruction.expression
                                                : absent);
             writer.origin(instruction.origin);
             writer.ids(instruction.initialized);
-            ++index;
         }
+    }
 }
 }  // namespace fetor::vm::detail

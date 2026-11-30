@@ -217,7 +217,7 @@ struct FunctionDebugInfo {
     std::string name;
     Type returnType;
     CodeLabel entry;
-    CodeLabel end;  // Exclusive end of the function's code.
+    std::size_t lastFragment;  // Index in Program::code.
     SourceOrigin origin;
     std::uint32_t frameBytes = 0;
     std::vector<VariableDebugInfo> parameters;  // Signature order.

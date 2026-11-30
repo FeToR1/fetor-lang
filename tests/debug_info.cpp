@@ -46,10 +46,9 @@ void checkCodeMapping(const Program& program) {
     std::size_t previousEnd = 0;
     for (const auto& info : program.debug.functions) {
         const auto first = fragmentIndex(program, info.entry);
-        const auto end = fragmentIndex(program, info.end);
-        require(first > previousEnd && first < end &&
-                    program.code[end].instructions.empty(),
-                "Function ranges must be ordered, disjoint and end at a label");
+        const auto end = info.lastFragment + 1;
+        require(first >= previousEnd && first < end,
+                "Function ranges must be ordered and disjoint");
         previousEnd = end;
         require(!program.code[first].instructions.front().expression,
                 "Function prologues must not inherit a caller's expression");
@@ -87,7 +86,7 @@ void checkCodeMapping(const Program& program) {
         require(
             !instruction.expression,
             "Bootstrap instructions must not belong to a source expression");
-    require(previousEnd + 1 == program.code.size(),
+    require(previousEnd == program.code.size(),
             "The final function's end must bound all emitted code");
 }
 
@@ -305,7 +304,7 @@ end function
          resultGroup = false;
     std::set<std::size_t> conditionFragments;
     for (auto fragment = fragmentIndex(program, main.entry);
-         fragment < fragmentIndex(program, main.end); ++fragment)
+         fragment <= main.lastFragment; ++fragment)
         for (const auto& instruction : program.code[fragment].instructions) {
             if (!instruction.expression) continue;
             const auto& expression =
