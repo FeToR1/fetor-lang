@@ -54,7 +54,8 @@ mi::Record Session::receive(Clock::time_point deadline) {
             record->prefix == '&') {
             auto text = record->value.text;
             if (text != "Finished.") {
-                if (record->prefix == '@' && text.rfind(programOutputPrefix, 0) == 0)
+                if (record->prefix == '@' &&
+                    text.rfind(programOutputPrefix, 0) == 0)
                     text.erase(0, programOutputPrefix.size());
                 output_ << text;
                 output_.flush();
@@ -93,7 +94,8 @@ mi::Record Session::request(const std::string& command, bool waitForStop) {
 void Session::close() {
     if (closed_) return;
     if (!finished_) {
-        timeout_ = std::min(timeout_, std::chrono::milliseconds(shutdownTimeout));
+        timeout_ =
+            std::min(timeout_, std::chrono::milliseconds(shutdownTimeout));
         try {
             request("-gdb-exit");
         } catch (...) { /* EOF also closes the bridge. */

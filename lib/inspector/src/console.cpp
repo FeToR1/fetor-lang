@@ -66,8 +66,8 @@ void help(std::ostream& output) {
            "Numbers may be decimal or hexadecimal (0x...).\n";
 }
 
-bool execute(const std::vector<std::string>& words,
-             std::ostream& output, SourceDebugger* source, Machine& machine) {
+bool execute(const std::vector<std::string>& words, std::ostream& output,
+             SourceDebugger* source, Machine& machine) {
     const auto& command = words[0];
     const auto count = [&](std::size_t expected) {
         if (words.size() != expected)
@@ -142,9 +142,8 @@ bool execute(const std::vector<std::string>& words,
         if (rows.empty()) output << "No breakpoints.\n";
         for (const auto& breakpoint : rows)
             output << breakpoint.id << "  "
-                   << Machine::address(breakpoint.address)
-                   << "  " << (breakpoint.enabled ? "enabled" : "disabled")
-                   << '\n';
+                   << Machine::address(breakpoint.address) << "  "
+                   << (breakpoint.enabled ? "enabled" : "disabled") << '\n';
     } else if (command == "delete" || command == "enable" ||
                command == "disable") {
         count(2);
@@ -182,8 +181,8 @@ void console(Session& session, std::istream& input, std::ostream& output,
         while (parser >> std::quoted(word)) words.push_back(word);
         if (words.empty()) continue;
         try {
-            active = execute(words, output,
-                             source ? &*source : nullptr, machine);
+            active =
+                execute(words, output, source ? &*source : nullptr, machine);
         } catch (const CommandError& error) {
             output << "Error: " << error.what() << '\n';
         } catch (const std::invalid_argument& error) {

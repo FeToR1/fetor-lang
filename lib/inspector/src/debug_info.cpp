@@ -68,10 +68,9 @@ class Reader {
         result.base = text();
         result.ranks = ids();
         if (result.base.empty() ||
-            std::any_of(result.ranks.begin(), result.ranks.end(),
-                        [](auto rank) {
-                            return rank == 0 || rank > vm::maxArrayRank;
-                        }))
+            std::any_of(
+                result.ranks.begin(), result.ranks.end(),
+                [](auto rank) { return rank == 0 || rank > vm::maxArrayRank; }))
             fail("invalid type");
         return result;
     }

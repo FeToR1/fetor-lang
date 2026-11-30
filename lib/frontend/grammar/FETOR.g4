@@ -62,8 +62,8 @@ literal: BOOL_LIT | HEX_LIT | BITS_LIT | DEC_LIT | STRING_LIT | CHAR_LIT;
 
 typeRef
     : typeRef LPAREN ','* RPAREN # ArrayType
-    | builtinType            # BuiltinTypeRef
-    | IDENTIFIER             # CustomTypeRef
+    | builtinType              # BuiltinTypeRef
+    | IDENTIFIER               # CustomTypeRef
     ;
 
 builtinType: BOOL | BYTE | INT | UINT | LONG | ULONG | CHAR | STRING;

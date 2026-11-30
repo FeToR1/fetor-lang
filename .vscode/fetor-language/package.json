@@ -1,28 +1,35 @@
 {
-  "name": "fetor-language",
-  "displayName": "FETOR Language",
-  "description": "TextMate syntax highlighting and editing configuration for FETOR (.fed).",
-  "version": "0.1.0",
-  "publisher": "fetor-local",
-  "engines": {
-    "vscode": "^1.85.0"
-  },
-  "categories": ["Programming Languages"],
-  "contributes": {
-    "languages": [
-      {
-        "id": "fetor",
-        "aliases": ["FETOR", "fed"],
-        "extensions": [".fed"],
-        "configuration": "./language-configuration.json"
-      }
+    "name": "fetor-language",
+    "displayName": "FETOR Language",
+    "description": "TextMate syntax highlighting and editing configuration for FETOR (.fed).",
+    "version": "0.1.0",
+    "publisher": "fetor-local",
+    "engines": {
+        "vscode": "^1.85.0"
+    },
+    "categories": [
+        "Programming Languages"
     ],
-    "grammars": [
-      {
-        "language": "fetor",
-        "scopeName": "source.fetor",
-        "path": "./syntaxes/fetor.tmLanguage.json"
-      }
-    ]
-  }
+    "contributes": {
+        "languages": [
+            {
+                "id": "fetor",
+                "aliases": [
+                    "FETOR",
+                    "fed"
+                ],
+                "extensions": [
+                    ".fed"
+                ],
+                "configuration": "./language-configuration.json"
+            }
+        ],
+        "grammars": [
+            {
+                "language": "fetor",
+                "scopeName": "source.fetor",
+                "path": "./syntaxes/fetor.tmLanguage.json"
+            }
+        ]
+    }
 }

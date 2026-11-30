@@ -37,7 +37,7 @@ std::string MachineView::address(std::uint64_t value) {
     return output.str();
 }
 std::uint64_t MachineView::bigEndian(const std::vector<unsigned char>& bytes,
-                                 std::size_t offset, unsigned size) {
+                                     std::size_t offset, unsigned size) {
     if (offset > bytes.size() || size > bytes.size() - offset ||
         size > sizeof(std::uint64_t))
         throw CommandError("Truncated VM value");
@@ -57,20 +57,20 @@ std::map<std::string, std::uint64_t> MachineView::registers() {
     for (const auto& value : field(reply.value, "register-values").children) {
         const auto id = integer(value.get("number"));
         const auto name = id < registerNames_.size() ? registerNames_[id]
-                                                    : std::to_string(id);
+                                                     : std::to_string(id);
         if (!name.empty()) result[name] = integer(value.get("value"));
     }
     return result;
 }
 std::vector<unsigned char> MachineView::memory(const std::string& bank,
-                                           std::uint32_t address,
-                                           std::uint32_t bytes) {
+                                               std::uint32_t address,
+                                               std::uint32_t bytes) {
     if (address > vm::bankSize || bytes > vm::bankSize - address)
         throw CommandError("Value is outside the " + bank + " bank");
     if (!bytes) return {};
-    const auto reply = request_(
-        "-data-read-memory-bytes -bank " + mi::quote(bank) + " " +
-        MachineView::address(address) + " " + std::to_string(bytes));
+    const auto reply =
+        request_("-data-read-memory-bytes -bank " + mi::quote(bank) + " " +
+                 MachineView::address(address) + " " + std::to_string(bytes));
     std::vector<unsigned char> result(bytes);
     std::vector<bool> read(bytes, false);
     for (const auto& block : field(reply.value, "memory").children) {
@@ -91,13 +91,13 @@ std::vector<unsigned char> MachineView::memory(const std::string& bank,
         throw CommandError("Memory is not fully readable");
     return result;
 }
-std::vector<DisassembledInstruction> Machine::disassemble(
-    std::uint32_t begin, std::uint32_t bytes) {
+std::vector<DisassembledInstruction> Machine::disassemble(std::uint32_t begin,
+                                                          std::uint32_t bytes) {
     if (begin >= vm::bankSize || !bytes || bytes > vm::bankSize - begin)
         throw CommandError("Invalid disassembly range in the Code bank");
-    const auto reply = session_.request("-data-disassemble -s " + address(begin) +
-                                        " -e " + address(begin + bytes) +
-                                        " -- 0");
+    const auto reply =
+        session_.request("-data-disassemble -s " + address(begin) + " -e " +
+                         address(begin + bytes) + " -- 0");
     std::vector<DisassembledInstruction> result;
     for (const auto& row : field(reply.value, "asm_insns").children) {
         const auto pc = integer(row.get("address"));
@@ -131,8 +131,9 @@ void Machine::removeBreakpoint(std::uint32_t id) {
     session_.request("-break-delete " + std::to_string(id));
 }
 void Machine::setBreakpointEnabled(std::uint32_t id, bool enabled) {
-    session_.request(std::string(enabled ? "-break-enable " : "-break-disable ") +
-                     std::to_string(id));
+    session_.request(
+        std::string(enabled ? "-break-enable " : "-break-disable ") +
+        std::to_string(id));
 }
 bool Machine::trapped() const {
     if (!session_.stop()) return false;
@@ -145,7 +146,8 @@ std::optional<Stop> Machine::stop() const {
     Stop result{std::nullopt, value.get("signal-name")};
     if (const auto* frame = value.find("frame")) {
         const auto pc = frame->get("addr");
-        if (!pc.empty()) result.address = static_cast<std::uint32_t>(integer(pc));
+        if (!pc.empty())
+            result.address = static_cast<std::uint32_t>(integer(pc));
     }
     return result;
 }

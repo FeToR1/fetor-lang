@@ -34,8 +34,7 @@ class TemporaryBreakpoints {
             for (const auto& point : machine_.breakpoints())
                 if (created_.count(point.address)) ids.push_back(point.id);
             std::sort(ids.rbegin(), ids.rend());
-            for (const auto id : ids)
-                machine_.removeBreakpoint(id);
+            for (const auto id : ids) machine_.removeBreakpoint(id);
             for (const auto& point : machine_.breakpoints())
                 if (reenabled_.count(point.address))
                     machine_.setBreakpointEnabled(point.id, false);
@@ -45,9 +44,8 @@ class TemporaryBreakpoints {
     void add(std::uint32_t address) {
         if (!addresses_.insert(address).second) return;
         const auto existing = std::find_if(
-            original_.begin(), original_.end(), [&](const auto& point) {
-                return point.address == address;
-            });
+            original_.begin(), original_.end(),
+            [&](const auto& point) { return point.address == address; });
         if (existing == original_.end()) {
             machine_.addBreakpoint(address);
             created_.insert(address);

@@ -9,10 +9,17 @@ import sys
 from threading import Lock, Thread
 
 SYMBOL_COMMANDS = {
-    b"-stack-list-frames", b"-stack-info-frame", b"-stack-select-frame",
-    b"-stack-list-arguments", b"-stack-list-variables", b"-var-create",
-    b"-var-delete", b"-var-show-attributes", b"-var-assign",
-    b"-var-evaluate-expression", b"-var-update",
+    b"-stack-list-frames",
+    b"-stack-info-frame",
+    b"-stack-select-frame",
+    b"-stack-list-arguments",
+    b"-stack-list-variables",
+    b"-var-create",
+    b"-var-delete",
+    b"-var-show-attributes",
+    b"-var-assign",
+    b"-var-evaluate-expression",
+    b"-var-update",
 }
 QUERY_TOKEN = b"900000001"
 
@@ -24,11 +31,18 @@ class MiBridge:
         self.output_lock = Lock()
         self.stop = self.last_stop = 0
         self.symbols = None
-        inspector = Path(root) / "build/bin" / ("fetor-inspect.exe" if os.name == "nt" else "fetor-inspect")
+        inspector = (
+            Path(root)
+            / "build/bin"
+            / ("fetor-inspect.exe" if os.name == "nt" else "fetor-inspect")
+        )
         if inspector.is_file():
-            self.symbols = subprocess.Popen([str(inspector), "--mi-symbols", str(binary)],
-                                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            self.symbols = subprocess.Popen(
+                [str(inspector), "--mi-symbols", str(binary)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
         self.reader = Thread(target=self.forward_replies, daemon=True)
         self.reader.start()
         # Use a private input buffer so shutdown can proceed if the editor keeps stdin open.
@@ -52,7 +66,10 @@ class MiBridge:
                 elif re.match(rb"^\d*\^running\b|^\*running\b", line):
                     self.stop = 0
                 # The server uses result= for -list-features.
-                if re.match(rb"^\d*\^done,result=\[", line) and b'"thread-info"' in line:
+                if (
+                    re.match(rb"^\d*\^done,result=\[", line)
+                    and b'"thread-info"' in line
+                ):
                     line = line.replace(b",result=", b",features=", 1)
                 self.emit(line)
         except BrokenPipeError:
@@ -65,7 +82,11 @@ class MiBridge:
             with source, self.remote.stdin:
                 for line in source:
                     command = line.lstrip(b"0123456789").split(maxsplit=1)
-                    if command and command[0] in SYMBOL_COMMANDS and self.symbol_reply(line):
+                    if (
+                        command
+                        and command[0] in SYMBOL_COMMANDS
+                        and self.symbol_reply(line)
+                    ):
                         continue
                     self.send(line)
         except (BrokenPipeError, OSError):

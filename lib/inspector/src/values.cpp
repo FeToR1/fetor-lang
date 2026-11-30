@@ -84,9 +84,8 @@ std::string FrameInspector::value(const DebugType& type, std::uint64_t word,
             memory_.memory("Data", reference + arrayHeaderSize, dimensionsSize);
         std::vector<std::uint32_t> shape;
         for (std::uint32_t i = 0; i < rank; ++i)
-            shape.push_back(static_cast<std::uint32_t>(
-                MachineView::bigEndian(dimensions, i * arrayFieldSize,
-                                       arrayFieldSize)));
+            shape.push_back(static_cast<std::uint32_t>(MachineView::bigEndian(
+                dimensions, i * arrayFieldSize, arrayFieldSize)));
         std::uint64_t product = 0;
         if (std::find(shape.begin(), shape.end(), 0) == shape.end()) {
             product = 1;
@@ -98,9 +97,9 @@ std::string FrameInspector::value(const DebugType& type, std::uint64_t word,
         }
         if (product != total)
             throw CommandError("Array dimensions do not match its size");
-        const auto cells = memory_.memory(
-            "Data", reference + arrayHeaderSize + dimensionsSize,
-            total * vm::wordSize);
+        const auto cells =
+            memory_.memory("Data", reference + arrayHeaderSize + dimensionsSize,
+                           total * vm::wordSize);
         auto elementType = type;
         elementType.ranks.pop_back();
         std::vector<std::uint32_t> indices(rank, 0);
@@ -157,9 +156,9 @@ std::string FrameInspector::value(const DebugType& type, std::uint64_t word,
     if (type.base == "string") {
         const auto reference = static_cast<std::uint32_t>(word >> 32);
         const auto size = static_cast<std::uint32_t>(word);
-        const auto bytes =
-            memory_.memory(reference & stringDataBankFlag ? "Data" : "Constants",
-                           reference & ~stringDataBankFlag, size);
+        const auto bytes = memory_.memory(
+            reference & stringDataBankFlag ? "Data" : "Constants",
+            reference & ~stringDataBankFlag, size);
         return quoteText({bytes.begin(), bytes.end()});
     }
     throw CommandError("Unsupported debug type: " + type.name());
@@ -201,14 +200,15 @@ std::vector<Binding> FrameInspector::visible(const Frame& frame) const {
     std::vector<Binding> result;
     if (!frame.function) return result;
     const auto* visibleIds =
-        debug_.version >= scopedVariablesVersion &&
-                frame.instruction && frame.instruction->expression
-            ? &frame.function->expressions.at(*frame.instruction->expression).visible
+        debug_.version >= scopedVariablesVersion && frame.instruction &&
+                frame.instruction->expression
+            ? &frame.function->expressions.at(*frame.instruction->expression)
+                   .visible
             : nullptr;
     const auto add = [&](const auto& variables, bool argument) {
         for (const auto& variable : variables)
             if (visibleIds ? std::find(visibleIds->begin(), visibleIds->end(),
-                                      variable.id) != visibleIds->end()
+                                       variable.id) != visibleIds->end()
                            : argument)
                 result.push_back({&variable, argument});
     };
@@ -222,8 +222,8 @@ std::string FrameInspector::read(const Frame& frame, Binding binding) {
     if (!binding.argument &&
         (!frame.instruction ||
          std::find(frame.instruction->initialized.begin(),
-                   frame.instruction->initialized.end(), variable.id) ==
-             frame.instruction->initialized.end()))
+                   frame.instruction->initialized.end(),
+                   variable.id) == frame.instruction->initialized.end()))
         return "<may be uninitialized>";
     const auto address = static_cast<std::int64_t>(frame.fp) + variable.slot;
     if (address < 0 || address > vm::bankSize - vm::wordSize)
@@ -232,8 +232,8 @@ std::string FrameInspector::read(const Frame& frame, Binding binding) {
         const auto bytes = memory_.memory(
             "Data", static_cast<std::uint32_t>(address), vm::wordSize);
         std::size_t budget = arrayPrintBudget;
-        return value(variable.type, MachineView::bigEndian(bytes, 0, vm::wordSize),
-                     budget);
+        return value(variable.type,
+                     MachineView::bigEndian(bytes, 0, vm::wordSize), budget);
     } catch (const CommandError& error) {
         return std::string("<unavailable: ") + error.what() + ">";
     }
@@ -252,7 +252,8 @@ void SourceDebugger::variables(std::ostream& output, bool parameters,
     bool shown = false;
     for (const auto binding : bindings) {
         const auto& variable = *binding.variable;
-        if (name.empty() ? !parameters && binding.argument : variable.name != name)
+        if (name.empty() ? !parameters && binding.argument
+                         : variable.name != name)
             continue;
         shown = true;
         output << variable.name;

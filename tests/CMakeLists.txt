@@ -11,6 +11,8 @@ add_fetor_test(inspector fetor_inspector)
 add_fetor_test(source_inspector fetor_inspector)
 
 foreach(test IN ITEMS compiler debug_section source_inspector)
-    target_compile_definitions(${test}_test PRIVATE FETOR_TEST_ROOT="${PROJECT_SOURCE_DIR}")
+    target_compile_definitions(
+        ${test}_test PRIVATE FETOR_TEST_ROOT="${PROJECT_SOURCE_DIR}"
+    )
 endforeach()
 set_tests_properties(inspector source_inspector PROPERTIES TIMEOUT 20)
