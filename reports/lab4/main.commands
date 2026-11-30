@@ -1,9 +1,0 @@
-start
-locals
-next
-print x
-next
-locals
-where 1
-bt
-continue
