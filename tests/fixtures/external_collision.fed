@@ -1,0 +1,2 @@
+declare function f() as int lib "other.asm" alias "start"
+function main() as int f() end function

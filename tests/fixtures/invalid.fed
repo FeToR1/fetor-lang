@@ -1,0 +1,50 @@
+declare function print(value as PrintArg, newline as bool = true) as int lib "libfed.asm"
+declare function read() as InputLine lib "libfed.asm"
+
+function missingResult() as int
+    if true then 1 end if
+end function
+
+function uninitialized(flag as bool) as int
+    dim x as int
+    if flag then x = 1; end if
+    x
+end function
+
+function shortCircuit(flag as bool) as int
+    dim x as int
+    flag and ((x = 1) > 0);
+    x
+end function
+
+function shadowed(flag as bool) as int
+    dim x as int
+    x = 1;
+    if flag then dim x as int print(x); end if
+    x
+end function
+
+function badAssignment() as int
+    dim x as int
+    x = true;
+    0
+end function
+
+function badArgument() as int
+    print(1, 1);
+    0
+end function
+
+function wrongRank() as int
+    dim grid as int(,)
+    grid = array(3);
+    0
+end function
+
+function notWritable() as int
+    1 = 3;
+    0
+end function
+
+function missingInputContext() as int print(read()); 0 end function
+function valid() as int 0 end function

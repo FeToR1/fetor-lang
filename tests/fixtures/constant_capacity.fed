@@ -1,0 +1,5 @@
+declare function print(value as PrintArg, newline as bool = true) as int lib "libfed.asm"
+function main() as int
+    if false then print(""); end if
+    0
+end function

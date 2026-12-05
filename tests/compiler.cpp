@@ -8,19 +8,10 @@ namespace {
 using namespace fetor;
 using namespace fetor::test;
 
-AnalysisResult analyzeSource(const std::string& source) {
-    std::vector<SourceFile> files;
-    files.push_back(parseSource(
-        "test.fed",
-        source + "\ndeclare function print(value as PrintArg, newline as bool "
-                 "= true) as int lib \"libfed.asm\""));
-    return analyze(std::move(files));
-}
-
 void checkLanguage() {
     const auto examples =
-        analyzeExamples({"examples/basics.fed", "examples/arrays.fed",
-                         "examples/control_flow.fed", "examples/io.fed"});
+        analyzeFiles({"examples/basics.fed", "examples/arrays.fed",
+                      "examples/control_flow.fed", "examples/io.fed"});
     require(examples.errors.empty(), "The language examples must type-check");
     const auto& file = examples.files.front();
     std::ostringstream graphs;
@@ -31,40 +22,35 @@ void checkLanguage() {
     require(dot.find("scalarDemo") != std::string::npos &&
                 dot.find("firstRow") != std::string::npos,
             "DOT lost functions from the AST or call graph");
+}
 
-    struct ErrorCase {
-        const char* body;
-        const char* diagnostic;
-    };
-    for (
-        const auto& test : {
-            ErrorCase{"if true then 1 end if", "may finish without a result"},
-            {"dim x as int if flag then x = 1; end if x",
-             "before initialization"},
-            {"dim x as int flag and ((x = 1) > 0); x", "before initialization"},
-            {"dim x as int x = 1; if flag then dim x as int print(x); end if x",
-             "before initialization"},
-            {"dim x as int x = true; x", "Type mismatch in assignment"},
-            {"dim x as int x = 1; print(x, x); x", "bool"},
-            {"dim a as int(,) a = array(3); 0", "dimension count"},
-            {"(1 = 2) = 3; 0", "Assignment target"},
-        }) {
-        const auto result = analyzeSource(
-            std::string("function f(flag as bool) as int ") + test.body +
-            " end function function valid() as int 0 end function");
-        require(
-            result.functions.size() == 1 &&
-                result.functions.front().function->name == "valid" &&
-                std::any_of(result.errors.begin(), result.errors.end(),
-                            [&](const auto& error) {
-                                return error.sourceName == "test.fed" &&
-                                       error.location.line == 1 &&
-                                       error.message.find(test.diagnostic) !=
-                                           std::string::npos;
-                            }),
-            std::string("Expected diagnostic: ") + test.diagnostic + " in " +
-                test.body);
+void checkDiagnostics() {
+    constexpr auto file = "tests/fixtures/invalid.fed";
+    const auto rejected = analyzeFiles({file});
+    for (const auto& [message, count] : {
+             std::pair{"may finish without a result", 1},
+             {"before initialization", 3},
+             {"Type mismatch in assignment", 1},
+             {"expected bool, got int", 1},
+             {"dimension count", 1},
+             {"Assignment target", 1},
+             {"typed context", 1},
+         }) {
+        const auto actual = std::count_if(
+            rejected.errors.begin(), rejected.errors.end(),
+            [&](const AnalysisError& error) {
+                return error.sourceName == file &&
+                       error.message.find(message) != std::string::npos;
+            });
+        require(actual == count,
+                std::string("Expected diagnostic: ") + message);
     }
+    require(
+        std::any_of(rejected.functions.begin(), rejected.functions.end(),
+                    [](const FunctionCFG& graph) {
+                        return graph.function->name == "valid";
+                    }),
+        "An independent function must survive errors elsewhere in the source");
 }
 
 std::size_t codeSize(const vm::Program& program) {
@@ -76,17 +62,7 @@ std::size_t codeSize(const vm::Program& program) {
 }
 
 void checkExternalCalls() {
-    const auto source = analyzeSource(R"(
-declare function read() as InputLine lib "libfed.asm" alias "input"
-declare function echo(value as PrintArg, newline as bool = true) as int lib "libfed.asm" alias "print"
-declare function helper(value as int = 3) as int lib "other.asm"
-function main() as int
-    dim small as byte
-    small = read();
-    echo(small);
-    helper()
-end function
-)");
+    const auto source = analyzeFiles({"tests/fixtures/externals.fed"});
     const auto program = compile(source, true);
     const auto assembly = listing(program);
     require(program.libraries.size() == 2 &&
@@ -100,17 +76,8 @@ end function
             "External calls must use their symbols, defaults and ABI without "
             "emitting bodies");
 
-    const auto ambiguous = analyzeSource(
-        "declare function read() as InputLine lib \"libfed.asm\"\n"
-        "function main() as int print(read()); 0 end function");
-    require(ambiguous.errors.size() == 1 &&
-                ambiguous.errors.front().message.find("typed context") !=
-                    std::string::npos,
-            "Reading without a scalar context must be diagnosed");
-
-    const auto collision = analyzeSource(
-        "declare function f() as int lib \"other.asm\" alias \"start\"\n"
-        "function main() as int f() end function");
+    const auto collision =
+        analyzeFiles({"tests/fixtures/external_collision.fed"});
     const auto rejected = generate(collision);
     require(std::holds_alternative<std::vector<AnalysisError>>(rejected),
             "An import must not resolve to a generated label");
@@ -118,7 +85,7 @@ end function
 
 void checkCodegen() {
     const auto repl =
-        analyzeExamples({"examples/main.fed", "examples/fibonacci.fed"});
+        analyzeFiles({"examples/main.fed", "examples/fibonacci.fed"});
     const auto raw = compile(repl, false);
     auto optimized = compile(repl, true);
     const auto assembly = listing(optimized);
@@ -159,11 +126,17 @@ void checkCodegen() {
     for (const auto* name :
          {"examples/debug/main.fed", "examples/debug/flow.fed",
           "examples/debug/input.fed"})
-        compile(analyzeExamples({name}), true);
+        compile(analyzeFiles({name}), true);
 
-    const auto oversized = analyzeSource(
-        "function main() as int if false then print(\"" +
-        std::string(vm::bankSize, 'x') + "\"); end if 0 end function");
+    constexpr auto fixture = "tests/fixtures/constant_capacity.fed";
+    auto oversizedSource = readSource(fixture);
+    const auto emptyLiteral = oversizedSource.find("\"\"");
+    require(emptyLiteral != std::string::npos,
+            "Expected empty string in capacity fixture");
+    oversizedSource.insert(emptyLiteral + 1, vm::bankSize, 'x');
+    std::vector<SourceFile> files;
+    files.push_back(parseSource(fixture, oversizedSource));
+    const auto oversized = analyze(std::move(files));
     for (const bool optimize : {false, true}) {
         const auto result = generate(oversized, optimize);
         const auto* errors = std::get_if<std::vector<AnalysisError>>(&result);
@@ -178,6 +151,7 @@ void checkCodegen() {
 int main() {
     try {
         checkLanguage();
+        checkDiagnostics();
         checkExternalCalls();
         checkCodegen();
     } catch (const std::exception& error) {

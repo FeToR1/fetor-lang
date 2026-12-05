@@ -1,0 +1,9 @@
+declare function read() as InputLine lib "libfed.asm" alias "input"
+declare function echo(value as PrintArg, newline as bool = true) as int lib "libfed.asm" alias "print"
+declare function helper(value as int = 3) as int lib "other.asm"
+function main() as int
+    dim small as byte
+    small = read();
+    echo(small);
+    helper()
+end function
