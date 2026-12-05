@@ -36,20 +36,30 @@ struct IndexOp {
     std::vector<OpPtr> indices;
 };
 
+struct FieldOp {
+    OpPtr object;
+    std::size_t slot;
+    std::string name;
+};
 struct AssignOp {
-    using Target = std::variant<LocalBinding, IndexOp>;
+    using Target = std::variant<LocalBinding, IndexOp, FieldOp>;
     Target target;
     OpPtr value;
 };
 
 struct CallOp {
     std::string function;
-    std::vector<OpPtr> arguments;
+    std::vector<OpPtr> arguments;  // Receiver first for methods and base calls.
+    std::optional<std::size_t> virtualSlot;
+};
+struct ObjectOp {
+    CallOp constructor;  // Allocation supplies self.
 };
 
 struct Op {
-    using Data = std::variant<LocalBinding, LiteralOp, ConvertOp, ArrayOp,
-                              UnaryOp, ChainOp, IndexOp, AssignOp, CallOp>;
+    using Data =
+        std::variant<LocalBinding, LiteralOp, ConvertOp, ArrayOp, UnaryOp,
+                     ChainOp, IndexOp, FieldOp, AssignOp, CallOp, ObjectOp>;
 
     Op(SourceLocation location, Type type, Data data)
         : location(location), type(std::move(type)), data(std::move(data)) {}
@@ -63,6 +73,11 @@ template <typename Action>
 void forEachOperand(const IndexOp& index, Action action) {
     action(*index.base);
     for (const auto& operand : index.indices) action(*operand);
+}
+
+template <typename Action>
+void forEachOperand(const FieldOp& field, Action action) {
+    action(*field.object);
 }
 
 template <typename Action>
@@ -81,11 +96,17 @@ template <typename Action>
 void forEachOperand(const AssignOp& assignment, Action action) {
     if (const auto* index = std::get_if<IndexOp>(&assignment.target))
         forEachOperand(*index, action);
+    if (const auto* field = std::get_if<FieldOp>(&assignment.target))
+        forEachOperand(*field, action);
     action(*assignment.value);
 }
 template <typename Action>
 void forEachOperand(const CallOp& call, Action action) {
     for (const auto& argument : call.arguments) action(*argument);
+}
+template <typename Action>
+void forEachOperand(const ObjectOp& object, Action action) {
+    forEachOperand(object.constructor, action);
 }
 // Structural order; assignment evaluation handles its right-hand side first.
 template <typename Action>

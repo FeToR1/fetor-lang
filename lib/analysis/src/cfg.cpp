@@ -33,18 +33,21 @@ void compact(FunctionCFG& graph) {
 class CFGBuilder : public Visitor {
    public:
     CFGBuilder(const Function& function, const std::string& sourceName,
-               const detail::TypeInfo& types,
+               const detail::FunctionTypes& types,
                std::vector<AnalysisError>& errors)
         : errors_(errors),
           ops_(types),
           declarations_(types.declarations),
+          localTypes_(types.localTypes),
           visible_(types.visible) {
         graph_.sourceName = sourceName;
         graph_.function = &function;
     }
 
-    FunctionCFG build() {
-        graph_.entry = build(*graph_.function->body, addBlock(Exit{}));
+    FunctionCFG build(const Block& body, const Expression* baseCall) {
+        next_ = build(body, addBlock(Exit{}));
+        if (baseCall) visit(*baseCall);
+        graph_.entry = next_;
         compact(graph_);
         return std::move(graph_);
     }
@@ -57,7 +60,8 @@ class CFGBuilder : public Visitor {
     }
 
     void visit(const Declaration& declaration) override {
-        LocalDeclaration local{declaration.location, declaration.type, {}};
+        LocalDeclaration local{
+            declaration.location, localTypes_.at(&declaration), {}};
         const auto& bindings = declarations_.at(&declaration);
         for (std::size_t i = 0; i < declaration.names.size(); ++i)
             local.variables.push_back({bindings.at(i), declaration.names[i]});
@@ -115,6 +119,7 @@ class CFGBuilder : public Visitor {
     FunctionCFG graph_;
     detail::OpBuilder ops_;
     const detail::DeclarationBindings& declarations_;
+    const std::unordered_map<const Declaration*, Type>& localTypes_;
     const detail::VisibleBindings& visible_;
     BlockId next_ = 0;  // Entry of the continuation already built.
     std::vector<BlockId> breakTargets_;
@@ -144,40 +149,41 @@ class CFGBuilder : public Visitor {
 AnalysisResult analyze(std::vector<SourceFile> files) {
     AnalysisResult result;
     result.files = std::move(files);
-    const auto types = detail::checkTypes(result.files, result.errors);
-    for (const auto& file : result.files) {
-        if (!file.tree) {
+    for (const auto& file : result.files)
+        if (!file.tree)
             result.errors.push_back(
                 {file.name, {}, "Missing AST for input file"});
-            continue;
-        }
-        for (const auto& function : file.tree->functions) {
-            if (!function->body) continue;
-            if (types.invalidFunctions.count(function.get())) continue;
-            const auto errorsBefore = result.errors.size();
-            CFGBuilder builder(*function, file.name, types, result.errors);
-            auto graph = builder.build();
-            if (result.errors.size() != errorsBefore) continue;
-            graph.parameterIds = types.parameterIds.at(function.get());
-            // compact() leaves only blocks reachable from the function entry.
-            const bool missingResult = std::any_of(
+    const auto functions = detail::checkTypes(result);
+    for (const auto& checked : functions) {
+        const auto& function = *checked.function;
+        const auto errorsBefore = result.errors.size();
+        CFGBuilder builder(function, checked.source, checked.types,
+                           result.errors);
+        auto graph = builder.build(*checked.body, checked.baseCall);
+        if (result.errors.size() != errorsBefore) continue;
+        graph.parameterIds = checked.types.parameterIds;
+        const bool missingResult =
+            !function.isConstructor() &&
+            std::any_of(
                 graph.blocks.begin(), graph.blocks.end(),
                 [](const BasicBlock& block) {
                     return std::holds_alternative<Exit>(block.terminator);
                 });
-            if (missingResult) {
-                result.errors.push_back({file.name, function->location,
-                                         "Function '" + function->name +
-                                             "' may finish without a result"});
-                continue;
-            }
-            const auto initialized =
-                detail::checkInitialization(graph, result.errors);
-            for (BlockId id = 0; id < graph.blocks.size(); ++id)
-                graph.blocks[id].initialized = initialized[id];
-            if (result.errors.size() == errorsBefore)
-                result.functions.push_back(std::move(graph));
+        if (missingResult) {
+            result.errors.push_back(
+                {checked.source, function.location,
+                 "Function '" +
+                     (function.displayName.empty() ? function.name
+                                                   : function.displayName) +
+                     "' may finish without a result"});
+            continue;
         }
+        const auto initialized =
+            detail::checkInitialization(graph, result.errors);
+        for (BlockId id = 0; id < graph.blocks.size(); ++id)
+            graph.blocks[id].initialized = initialized[id];
+        if (result.errors.size() == errorsBefore)
+            result.functions.push_back(std::move(graph));
     }
     result.callGraph = buildCallGraph(result);
     return result;

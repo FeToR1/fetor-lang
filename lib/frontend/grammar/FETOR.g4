@@ -6,8 +6,15 @@ grammar FETOR;
 
 program: NEWLINE* (sourceItem NEWLINE*)* EOF;
 
-sourceItem: FUNCTION funcSignature functionBody?
-          | DECLARE FUNCTION funcSignature LIB STRING_LIT (ALIAS STRING_LIT)?;
+sourceItem: functionDecl | classDecl;
+functionDecl: FUNCTION funcSignature functionBody?
+            | DECLARE FUNCTION funcSignature LIB STRING_LIT (ALIAS STRING_LIT)?;
+classDecl: CLASS IDENTIFIER (LT identifierList GT)? (EXTENDS namedType)?
+           NEWLINE* (classMember NEWLINE*)* END CLASS;
+classMember: (PUBLIC | PRIVATE)? (functionDecl | variableDecl)
+           | constructorDecl;
+constructorDecl: CONSTRUCTOR LPAREN argList? RPAREN NEWLINE*
+                 (BASE LPAREN exprList? RPAREN ';')? block END CONSTRUCTOR;
 
 funcSignature: IDENTIFIER LPAREN argList? RPAREN AS typeRef;
 
@@ -22,7 +29,7 @@ block: NEWLINE* (statement NEWLINE*)* (resultExpression NEWLINE*)?;
 resultExpression: expr;
 
 statement
-    : varStatement
+    : variableDecl
     | ifStatement
     | whileStatement
     | doStatement
@@ -30,7 +37,7 @@ statement
     | expressionStatement
     ;
 
-varStatement: DIM identifierList AS typeRef;
+variableDecl: DIM identifierList AS typeRef;
 identifierList: IDENTIFIER (',' IDENTIFIER)*;
 ifStatement: IF expr THEN block (ELIF expr THEN block)* (ELSE block)? END IF;
 whileStatement: WHILE expr block WEND;
@@ -48,28 +55,45 @@ bitwiseXorExpr: bitwiseAndExpr (BIT_XOR bitwiseAndExpr)*;
 bitwiseAndExpr: equalityExpr (BIT_AND equalityExpr)*;
 equalityExpr: relationalExpr ((EQ | NEQ) relationalExpr)*;
 relationalExpr: shiftExpr ((LT | LE | GT | GE) shiftExpr)*;
-shiftExpr: additiveExpr ((SHIFT_LEFT | SHIFT_RIGHT) additiveExpr)*;
+shiftExpr: additiveExpr (shiftOperator additiveExpr)*;
+// In a type, consecutive '>' tokens close individual argument lists.
+shiftOperator: SHIFT_LEFT | rightShift;
+rightShift: first=GT second=GT {
+    if ($first->getStopIndex() + 1 != $second->getStartIndex())
+        notifyErrorListeners($second, "Write the right shift as '>>' without spaces", {});
+};
 additiveExpr: multiplicativeExpr ((PLUS | MINUS) multiplicativeExpr)*;
 multiplicativeExpr: unaryExpr ((MULT | DIV | FLOOR_DIV | MOD) unaryExpr)*;
 unaryExpr: (PLUS | MINUS | NOT | BIT_NOT) unaryExpr | postfixExpr;
 // both array and function call : a(0)
-postfixExpr: postfixExpr LPAREN exprList? RPAREN | primaryExpr;
+postfixExpr: postfixExpr LPAREN exprList? RPAREN | postfixExpr DOT IDENTIFIER | primaryExpr;
 exprList: expr (',' expr)*;
-primaryExpr: IDENTIFIER | literal | LPAREN expr RPAREN;
+primaryExpr: IDENTIFIER | SELF | literal | LPAREN expr RPAREN | NEW namedType? LPAREN exprList? RPAREN;
 
 literal: BOOL_LIT | HEX_LIT | BITS_LIT | DEC_LIT | STRING_LIT | CHAR_LIT;
 
 typeRef
     : typeRef LPAREN ','* RPAREN # ArrayType
     | builtinType              # BuiltinTypeRef
-    | IDENTIFIER               # CustomTypeRef
+    | namedType                # CustomTypeRef
     ;
 
-builtinType: BOOL | BYTE | INT | UINT | LONG | ULONG | CHAR | STRING;
+namedType: IDENTIFIER (LT typeRef (',' typeRef)* GT)?;
+
+builtinType: BOOL | BYTE | INT | UINT | LONG | ULONG | CHAR | STRING | INPUT_LINE | PRINT_ARG;
 
 //  tokens
 
 FUNCTION: 'function';
+CLASS: 'class';
+EXTENDS: 'extends';
+PUBLIC: 'public';
+PRIVATE: 'private';
+NEW: 'new';
+SELF: 'self';
+CONSTRUCTOR: 'constructor';
+BASE: 'base';
+DOT: '.';
 END: 'end';
 AS: 'as';
 DIM: 'dim';
@@ -95,6 +119,8 @@ LONG: 'long';
 ULONG: 'ulong';
 CHAR: 'char';
 STRING: 'string';
+INPUT_LINE: 'InputLine';
+PRINT_ARG: 'PrintArg';
 
 BOOL_LIT: 'true' | 'false';
 HEX_LIT: '0' [xX] [0-9a-fA-F]+ INTEGER_SUFFIX?;
@@ -123,7 +149,6 @@ GT: '>';
 GE: '>=';
 
 SHIFT_LEFT: '<<';
-SHIFT_RIGHT: '>>';
 BIT_AND: '&';
 BIT_OR: '|';
 BIT_XOR: '^';

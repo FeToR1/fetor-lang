@@ -10,10 +10,10 @@ function work(a as int, text as string) as int
     dim nested as int()()
     dim value as int
     value = a;
-    grid = array(2, 2);
+    grid = new(2, 2);
     grid(0, 1) = value;
-    nested = array(2);
-    nested(0) = array(2);
+    nested = new(2);
+    nested(0) = new(2);
     nested(0)(1) = 7;
     if a > 0 then
         dim value as bool

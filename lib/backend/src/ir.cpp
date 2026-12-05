@@ -41,6 +41,9 @@ std::uint32_t instructionSize(const InstructionData& instruction) {
                                  [](const ParseInput&) { return 6u; },
                                  [](const AllocateArray&) { return 10u; },
                                  [](const ArrayAddress&) { return 14u; },
+                                 [](const AllocateObject&) { return 13u; },
+                                 [](const FieldAddress&) { return 13u; },
+                                 [](const VirtualCall&) { return 9u; },
                                  [](const Halt&) { return 1u; }},
                       instruction);
 }

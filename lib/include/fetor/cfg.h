@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -64,12 +65,27 @@ struct FunctionCFG {
 
 struct CallGraph {
     std::set<std::string> functions;
+    std::map<std::string, std::string> displayNames;
     std::set<std::pair<std::string, std::string>> edges;  // Caller, callee.
 };
 
+struct ClassLayout {
+    Type type;
+    std::optional<Type> parent;
+    std::vector<Field> fields;
+    std::vector<const Function*> methods;  // Virtual slots, in ABI order.
+};
+
+struct MemberFunction {
+    std::string source;
+    std::unique_ptr<Function> signature;
+    std::unique_ptr<Expression> implicitBaseCall;
+};
 struct AnalysisResult {
     // Owns function signatures referenced by graphs; each graph owns its Ops.
     std::vector<SourceFile> files;
+    std::vector<MemberFunction> memberFunctions;
+    std::vector<ClassLayout> classes;
     std::vector<FunctionCFG> functions;
     std::vector<AnalysisError> errors;
     CallGraph callGraph;

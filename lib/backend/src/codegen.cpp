@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <unordered_map>
@@ -36,14 +37,19 @@ class Lowerer {
    public:
     Lowerer(const AnalysisResult& analysis, const FunctionCFG& main)
         : analysis_(analysis), graph_(&main), functions_{&main} {
+        const auto addImport = [&](const Function& function,
+                                   const std::string& source) {
+            if (function.external)
+                imports_.emplace(
+                    function.name,
+                    Import{*function.external, {source, function.location}});
+        };
         for (const auto& file : analysis.files)
             if (file.tree)
                 for (const auto& function : file.tree->functions)
-                    if (function->external)
-                        imports_.emplace(
-                            function->name,
-                            Import{*function->external,
-                                   {file.name, function->location}});
+                    addImport(*function, file.name);
+        for (const auto& member : analysis.memberFunctions)
+            addImport(*member.signature, member.source);
     }
 
     vm::Program build() {
@@ -69,18 +75,22 @@ class Lowerer {
                 checkImportCollision(constant.name + "_bytes");
         }
         for (const auto& data : program_.data) checkImportCollision(data.name);
+        for (const auto& table : program_.methodTables)
+            checkImportCollision(table.label);
         return std::move(program_);
     }
 
    private:
     void buildFunction() {
         const auto& function = *graph_->function;
-        requireValue(function.returnType, function.location);
-        vm::FunctionDebugInfo debug{function.name,
-                                    function.returnType,
-                                    entryLabel(function.name),
-                                    {},
-                                    {graph_->sourceName, function.location}};
+        if (!function.isConstructor())
+            requireValue(function.returnType, function.location);
+        vm::FunctionDebugInfo debug{
+            function.displayName.empty() ? function.name : function.displayName,
+            function.returnType,
+            entryLabel(function.name),
+            {},
+            {graph_->sourceName, function.location}};
         locals_.clear();
         frameBytes_ = 0;
         nextLabel_ = 0;
@@ -158,6 +168,7 @@ class Lowerer {
     }
     std::set<std::pair<std::string, std::string>> libraries_;
     vm::Program program_;
+    std::map<Type, std::size_t> methodTables_;
     std::unordered_map<vm::ConstantValue, vm::ConstantRef> constants_;
     std::unordered_map<LocalId, vm::FrameSlot> locals_;
     std::uint32_t frameBytes_ = 0;
@@ -201,10 +212,7 @@ class Lowerer {
         emit(vm::SetRV64{std::move(value)}, result.value->location);
         emit(vm::Return{}, result.value->location);
     }
-    void lower(const Exit&) {
-        fail(graph_->function->location,
-             "Unexpected function fallthrough in code generation");
-    }
+    void lower(const Exit&) { emit(vm::Return{}, graph_->function->location); }
 
     [[noreturn]] void fail(SourceLocation location, std::string message) const {
         throw AnalysisError{graph_->sourceName, location, std::move(message)};
@@ -259,7 +267,12 @@ class Lowerer {
         for (const auto& local : declaration.variables)
             initialized_.erase(local.id);
     }
-    void lower(const OpPtr& operation) { lower(*operation); }
+    void lower(const OpPtr& operation) {
+        if (operation->type.isVoid())
+            invoke(std::get<CallOp>(operation->data), operation->location);
+        else
+            lower(*operation);
+    }
     vm::Operand logical(const ChainOp& chain, SourceLocation location) {
         const auto result = temporary(location);
         const auto done = freshLabel();
@@ -346,6 +359,9 @@ class Lowerer {
                            [&](const IndexOp& index) -> vm::Destination {
                                return elementAddress(index, operation.location);
                            },
+                           [&](const FieldOp& field) -> vm::Destination {
+                               return fieldAddress(field, operation.location);
+                           },
                        },
                        assignment.target);
         emit(vm::Move64{std::move(target), value}, operation.location);
@@ -353,49 +369,136 @@ class Lowerer {
             initialized_.insert(local->id);
         return value;
     }
-    vm::Operand lower(const CallOp& call, const Op& operation) {
+    vm::CodeLabel link(const std::string& name, SourceLocation location) {
         const auto definition =
             std::find_if(analysis_.functions.begin(), analysis_.functions.end(),
                          [&](const FunctionCFG& candidate) {
-                             return candidate.function->name == call.function;
+                             return candidate.function->name == name;
                          });
-        auto target = entryLabel(call.function);
+        auto target = entryLabel(name);
         if (definition != analysis_.functions.end()) {
             if (std::find(functions_.begin(), functions_.end(), &*definition) ==
                 functions_.end())
                 functions_.push_back(&*definition);
         } else {
-            const auto imported = imports_.find(call.function);
+            const auto imported = imports_.find(name);
             if (imported == imports_.end())
-                fail(operation.location,
-                     "Function '" + call.function + "' has no definition");
+                fail(location, "Function '" + name + "' has no definition");
             const auto& [function, origin] = imported->second;
             target.name = function.symbol;
             externalTargets_.emplace(target.name, origin);
             if (libraries_.emplace(function.library, origin.sourceName).second)
                 program_.libraries.push_back({function.library, origin});
         }
-        std::uint32_t bytes = 0;
-        for (const auto& argument : call.arguments) {
-            if (argument->type.isPrintArg()) {
-                const auto& value = *std::get<ConvertOp>(argument->data).value;
-                auto operand = lower(value);
-                const auto descriptor = backend::printDescriptor(value.type);
-                emit(vm::Push64{std::move(operand)}, argument->location);
-                emit(vm::Push64{constant(descriptor, argument->location)},
-                     argument->location);
-                bytes += 2 * vm::wordSize;
-            } else {
-                auto value = lower(*argument);
-                emit(vm::Push64{std::move(value)}, argument->location);
-                bytes += vm::wordSize;
-            }
+        return target;
+    }
+
+    std::uint32_t pushArgument(const Op& argument) {
+        if (argument.type.isPrintArg()) {
+            const auto& value = *std::get<ConvertOp>(argument.data).value;
+            auto operand = lower(value);
+            const auto descriptor = backend::printDescriptor(value.type);
+            emit(vm::Push64{std::move(operand)}, argument.location);
+            emit(vm::Push64{constant(descriptor, argument.location)},
+                 argument.location);
+            return 2 * vm::wordSize;
         }
-        if (bytes > vm::bankSize - vm::frameHeaderSize)
-            fail(operation.location, "Call arguments exceed the Data bank");
-        emit(vm::Call{std::move(target)}, operation.location);
-        if (bytes) emit(vm::Drop{bytes}, operation.location);
+        emit(vm::Push64{lower(argument)}, argument.location);
+        return vm::wordSize;
+    }
+
+    std::uint32_t pushArguments(const CallOp& call, std::size_t first,
+                                SourceLocation location, std::uint32_t bytes) {
+        for (std::size_t i = first; i < call.arguments.size(); ++i) {
+            bytes += pushArgument(*call.arguments[i]);
+            if (bytes > vm::bankSize - vm::frameHeaderSize)
+                fail(location, "Call arguments exceed the Data bank");
+        }
+        return bytes;
+    }
+
+    vm::FrameSlot objectSlot(vm::Operand value, SourceLocation location) {
+        if (const auto* frame = std::get_if<vm::FrameSlot>(&value))
+            return *frame;
+        const auto slot = temporary(location);
+        emit(vm::Move64{slot, std::move(value)}, location);
+        return slot;
+    }
+
+    void invoke(const CallOp& call, SourceLocation location,
+                std::optional<vm::FrameSlot> receiver = {}) {
+        if (call.virtualSlot)
+            receiver = objectSlot(lower(*call.arguments.front()), location);
+        if (receiver) emit(vm::Push64{*receiver}, location);
+        const auto bytes = pushArguments(call, call.virtualSlot ? 1 : 0,
+                                         location, receiver ? vm::wordSize : 0);
+        if (call.virtualSlot) {
+            emit(vm::VirtualCall{*receiver,
+                                 static_cast<std::uint32_t>(*call.virtualSlot)},
+                 location);
+        } else {
+            emit(vm::Call{link(call.function, location)}, location);
+        }
+        if (bytes) emit(vm::Drop{bytes}, location);
+    }
+
+    vm::Operand lower(const CallOp& call, const Op& operation) {
+        invoke(call, operation.location);
         return compute<vm::GetRV64>(operation.location);
+    }
+
+    const vm::MethodTable& methodTable(const Type& type,
+                                       SourceLocation location) {
+        const auto [entry, added] =
+            methodTables_.try_emplace(type, program_.methodTables.size());
+        if (added) {
+            const auto layout =
+                std::find_if(analysis_.classes.begin(), analysis_.classes.end(),
+                             [&](const ClassLayout& candidate) {
+                                 return candidate.type == type;
+                             });
+            if (layout == analysis_.classes.end())
+                fail(location, "Missing class layout for " + type.toString());
+            vm::MethodTable table{"__class_" + std::to_string(entry->second),
+                                  type,
+                                  {graph_->sourceName, location}};
+            for (const auto& field : layout->fields)
+                table.fields.push_back({field.name, field.type});
+            for (const auto* method : layout->methods)
+                table.methods.push_back(link(method->name, location));
+            program_.methodTables.push_back(std::move(table));
+        }
+        return program_.methodTables.at(entry->second);
+    }
+
+    vm::Operand lower(const ObjectOp& object, const Op& operation) {
+        const auto location = operation.location;
+        const auto& table = methodTable(operation.type, location);
+        if (table.fields.size() >
+            (vm::bankSize - vm::objectHeaderSize) / vm::wordSize)
+            fail(location, "Object exceeds the Data bank");
+        const auto self = temporary(location);
+        emit(vm::AllocateObject{self,
+                                static_cast<std::uint32_t>(table.fields.size()),
+                                table.label},
+             location);
+        invoke(object.constructor, location, self);
+        return self;
+    }
+
+    vm::IndirectSlot fieldAddress(const FieldOp& field,
+                                  SourceLocation location) {
+        const auto object = objectSlot(lower(*field.object), location);
+        const auto address = temporary(location);
+        emit(vm::FieldAddress{address, object,
+                              static_cast<std::uint32_t>(field.slot)},
+             location);
+        return {address};
+    }
+
+    vm::Operand lower(const FieldOp& field, const Op& operation) {
+        return compute<vm::Move64>(operation.location,
+                                   fieldAddress(field, operation.location));
     }
     vm::Operand lower(const UnaryOp& unary, const Op& operation) {
         auto value = lower(*unary.operand);
@@ -467,7 +570,7 @@ class Lowerer {
     void requireValue(const Type& type, SourceLocation location) const {
         auto element = type;
         while (element.isArray()) element = element.elementType();
-        if (!element.isBuiltinScalar())
+        if (!element.isBuiltinScalar() && !element.isObject())
             fail(location, "This type is not yet supported by code generation");
     }
 };
@@ -497,6 +600,9 @@ void checkLimits(const vm::Program& program) {
     for (const auto& constant : program.constants)
         reserve(constantBytes, vm::constantSize(constant.value), vm::bankSize,
                 "Constants", constant.origin);
+    for (const auto& table : program.methodTables)
+        reserve(constantBytes, (table.methods.size() + 1) * vm::addressSize,
+                vm::bankSize, "Constants", table.origin);
     for (const auto& data : program.data)
         reserve(dataBytes, data.bytes, vm::bankSize, "Data", data.origin);
 }

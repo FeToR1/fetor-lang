@@ -6,6 +6,8 @@
 #include <string_view>
 #include <utility>
 
+#include "classes.h"
+
 namespace fetor::detail {
 namespace {
 
@@ -52,9 +54,19 @@ bool sameSignature(const FunctionSymbol& symbol, const Function& right,
     return true;
 }
 
-bool isLibraryType(Type type) {
-    type.arrayRanks.clear();
-    return type.isInputLine() || type.isPrintArg();
+template <typename Reject>
+void checkExternal(const ExternalFunction& external, Reject reject) {
+    constexpr std::string_view letters =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
+    if (external.symbol.empty() ||
+        letters.find(external.symbol.front()) == std::string_view::npos ||
+        external.symbol.find_first_not_of(std::string(letters) +
+                                          "0123456789") != std::string::npos)
+        reject("Invalid external ASM symbol");
+    if (external.library.empty() ||
+        external.library.find_first_of("\r\n,") != std::string::npos ||
+        external.library.find('\0') != std::string::npos)
+        reject("Invalid ASM library path");
 }
 
 std::optional<Type> binaryType(BinaryOperator op, const Type& left,
@@ -94,29 +106,37 @@ std::optional<Type> binaryType(BinaryOperator op, const Type& left,
 class TypeChecker : public Visitor {
    public:
     TypeChecker(const Function& function, const std::string& sourceName,
-                const Functions& functions, ExpressionTypes& types,
-                DeclarationBindings& declarations,
-                IntegerConversions& conversions, VisibleBindings& visible,
-                std::vector<AnalysisError>& errors)
+                const Functions& functions, Classes& classes,
+                FunctionTypes& types, std::vector<AnalysisError>& errors,
+                Type owner = {})
         : function_(function),
           sourceName_(sourceName),
           functions_(functions),
-          types_(types),
-          declarations_(declarations),
-          conversions_(conversions),
-          visible_(visible),
+          classes_(classes),
+          owner_(std::move(owner)),
+          checked_(types),
+          types_(types.expressions),
+          declarations_(types.declarations),
+          conversions_(types.conversions),
+          visible_(types.visible),
           errors_(errors) {}
 
-    std::vector<LocalId> check() {
+    std::vector<LocalId> check(const Block* body, const Expression* baseCall) {
         scopeNames_.emplace_back();
         std::vector<LocalId> parameters;
         for (const auto& parameter : function_.parameters) {
             const auto id = nextLocalId_++;
             declareLocal(parameter.name,
-                         Value{parameter.type, Value::Variable{id}});
+                         Value{parameter.type,
+                               Value::Variable{id, !parameter.isReceiver}});
+            if (parameter.isReceiver) receiverId_ = id;
             parameters.push_back(id);
         }
-        if (function_.body) checkStatements(*function_.body);
+        if (baseCall) {
+            visible_[baseCall] = parameters;
+            infer(*baseCall);
+        }
+        if (body) checkStatements(*body);
         for (const auto& [expression, builtin] : contextual_) {
             const auto found = types_.find(expression);
             if (found == types_.end() || found->second.type == Type{})
@@ -145,19 +165,27 @@ class TypeChecker : public Visitor {
         loop.body.accept(*this);
     }
     void visit(const Result& result) override {
+        if (function_.isConstructor()) {
+            error(*result.value, "A constructor cannot return a value");
+            return;
+        }
         expect(*result.value, infer(*result.value, &function_.returnType),
                function_.returnType, "function result");
     }
     void visit(const Expression& expression) override { infer(expression); }
     void visit(const Declaration& declaration) override {
-        if (isLibraryType(declaration.type))
+        const auto type = classes_
+                              .resolveTypeRef(declaration.type, owner_,
+                                              sourceName_, declaration.location)
+                              .value_or(Type{});
+        checked_.localTypes.emplace(&declaration, type);
+        if (type.isLibraryType())
             errors_.push_back({sourceName_, declaration.location,
                                "Library ABI types cannot be local variables"});
         auto& bindings = declarations_[&declaration];
         for (const auto& name : declaration.names) {
             const auto id = nextLocalId_++;
-            if (declareLocal(name,
-                             Value{declaration.type, Value::Variable{id}}))
+            if (declareLocal(name, Value{type, Value::Variable{id}}))
                 bindings.push_back(id);
             else
                 errors_.push_back({sourceName_, declaration.location,
@@ -172,6 +200,9 @@ class TypeChecker : public Visitor {
     const Function& function_;
     const std::string& sourceName_;
     const Functions& functions_;
+    Classes& classes_;
+    Type owner_;
+    FunctionTypes& checked_;
     ExpressionTypes& types_;
     DeclarationBindings& declarations_;
     IntegerConversions& conversions_;
@@ -184,6 +215,7 @@ class TypeChecker : public Visitor {
     std::unordered_map<std::string, std::vector<Binding>> locals_;
     std::vector<std::vector<std::string>> scopeNames_;
     LocalId nextLocalId_ = 0;
+    std::optional<LocalId> receiverId_;
     std::unordered_map<const Expression*, std::string> contextual_;
 
     void checkStatements(const Block& block) {
@@ -231,7 +263,8 @@ class TypeChecker : public Visitor {
                 conversions_.insert_or_assign(&expression, expected);
             return;
         }
-        if (actual && actual->type != Type{} && actual->type != expected)
+        if (actual && actual->type != Type{} && actual->type != expected &&
+            !classes_.converts(actual->type, expected))
             error(expression, "Type mismatch in " + context + ": expected " +
                                   expected.toString() + ", got " +
                                   actual->type.toString());
@@ -271,30 +304,123 @@ class TypeChecker : public Visitor {
         error(expression, "Literal type is undefined");
         return std::nullopt;
     }
-    Checked inferArray(const ApplyExpr& array, const Expression& expression,
-                       const Type* expected) {
-        if (array.arguments.empty()) {
-            error(expression, "array() needs at least one dimension");
-            return std::nullopt;
+    void checkArguments(const Arguments& arguments, const Function& function,
+                        std::size_t skip, const Expression& expression) {
+        const auto begin = function.parameters.begin() + skip;
+        const auto firstOptional = std::find_if(
+            begin, function.parameters.end(),
+            [](const Parameter& p) { return p.defaultValue.has_value(); });
+        const auto required = static_cast<std::size_t>(firstOptional - begin);
+        const auto total = function.parameters.size() - skip;
+        const auto& name =
+            function.displayName.empty() ? function.name : function.displayName;
+        if (arguments.size() < required || arguments.size() > total)
+            error(
+                expression,
+                "'" + name + "' expects " + std::to_string(required) +
+                    (required == total ? "" : " to " + std::to_string(total)) +
+                    " arguments, got " + std::to_string(arguments.size()));
+        for (std::size_t i = 0; i < arguments.size(); ++i) {
+            const auto* type =
+                i < total ? &function.parameters[i + skip].type : nullptr;
+            const auto actual = infer(
+                *arguments[i], type && !type->isPrintArg() ? type : nullptr);
+            if (type)
+                expect(
+                    *arguments[i], actual, *type,
+                    "argument " + std::to_string(i + 1) + " of '" + name + "'");
         }
-        for (const auto& dimension : array.arguments) {
-            const auto size = infer(*dimension);
-            if (size && size->type != Type{} && !size->type.isIntegerScalar())
-                error(*dimension, "Array size must be an integer");
+    }
+
+    Checked infer(const NewExpr& creation, const Expression& expression,
+                  const Type* expected) {
+        auto type = expected ? *expected : Type{};
+        if (creation.type) {
+            const auto named = classes_.resolveTypeRef(
+                *creation.type, owner_, sourceName_, expression.location);
+            if (!named) return std::nullopt;
+            type = *named;
         }
-        if (!expected || *expected == Type{}) {
-            contextual_.emplace(&expression, "array");
+        if (!creation.type && type == Type{}) {
+            contextual_.emplace(&expression, "new");
             return Value{};
         }
-        if (!expected->isArray()) {
-            error(expression, "array() requires an array type context");
+        if (type.isArray()) {
+            for (const auto& dimension : creation.arguments) {
+                const auto size = infer(*dimension);
+                if (size && size->type != Type{} &&
+                    !size->type.isIntegerScalar())
+                    error(*dimension, "Array size must be an integer");
+            }
+            if (type.outerRank() != creation.arguments.size())
+                error(expression,
+                      "Array dimension count does not match its type");
+            return Value{type, Value::ArrayCreation{}};
+        }
+        if (!type.isObject()) {
+            error(expression, "new requires an array or class type");
             return std::nullopt;
         }
-        if (expected->outerRank() != array.arguments.size()) {
-            error(expression, "Array dimension count does not match its type");
-            return std::nullopt;
+        const auto* concrete =
+            classes_.resolve(type, sourceName_, expression.location);
+        if (!concrete) return std::nullopt;
+        checkArguments(creation.arguments, *concrete->constructor, 1,
+                       expression);
+        return Value{type, Value::ObjectCreation{concrete->constructor}};
+    }
+
+    Checked infer(const BaseExpr& base, const Expression& expression,
+                  const Type*) {
+        const auto* concrete =
+            classes_.resolve(owner_, sourceName_, expression.location);
+        if (!concrete || !concrete->parent) return std::nullopt;
+        const auto* constructor = concrete->parent->constructor;
+        checkArguments(base.arguments, *constructor, 1, expression);
+        return Value{constructor->returnType,
+                     Value::BaseCall{constructor, receiverId_.value()}};
+    }
+
+    bool access(bool isPrivate, const std::string& owner,
+                const std::string& name, const Expression& expression) {
+        if (!isPrivate ||
+            (owner_.customName() && *owner_.customName() == owner))
+            return true;
+        error(expression, "Member '" + name + "' is private");
+        return false;
+    }
+
+    const ConcreteClass* receiver(const MemberExpr& member,
+                                  const Expression& expression) {
+        const auto object = infer(*member.object);
+        if (!object) return nullptr;
+        if (!object->type.isObject()) {
+            error(expression, "Member access requires a class instance");
+            return nullptr;
         }
-        return Value{*expected, Value::ArrayCreation{}};
+        return classes_.resolve(object->type, sourceName_, expression.location);
+    }
+
+    Checked infer(const MemberExpr& member, const Expression& expression,
+                  const Type*) {
+        const auto* concrete = receiver(member, expression);
+        if (!concrete) return std::nullopt;
+        for (std::size_t i = 0; i < concrete->fields.size(); ++i) {
+            const auto& entry = concrete->fields[i];
+            if (entry.field.name != member.name) continue;
+            if (!access(entry.field.isPrivate, entry.owner, member.name,
+                        expression))
+                return std::nullopt;
+            return Value{entry.field.type, Value::Field{i}};
+        }
+        const auto method =
+            std::find_if(concrete->methods.begin(), concrete->methods.end(),
+                         [&](const ConcreteMethod& candidate) {
+                             return candidate.name == member.name;
+                         });
+        error(expression, method == concrete->methods.end()
+                              ? "Unknown member '" + member.name + "'"
+                              : "Method '" + member.name + "' requires a call");
+        return std::nullopt;
     }
     Checked infer(const UnaryExpr& unary, const Expression& expression,
                   const Type* expected) {
@@ -323,7 +449,8 @@ class TypeChecker : public Visitor {
             infer(*assignment.value, target ? &target->type : nullptr);
         if (target && !target->assignable())
             error(*assignment.target,
-                  "Assignment target must be a variable or array element");
+                  "Assignment target must be a writable variable, field or "
+                  "array element");
         if (target)
             expect(*assignment.value, value, target->type, "assignment");
         return target ? Checked{Value{target->type}} : std::nullopt;
@@ -411,8 +538,6 @@ class TypeChecker : public Visitor {
         std::vector<Checked> arguments;
         if (const auto* name = std::get_if<NameExpr>(&base.data);
             name && !findLocal(name->name)) {
-            if (name->name == "array" && !functions_.count(name->name))
-                return inferArray(apply, expression, expected);
             const auto found = functions_.find(name->name);
             if (found == functions_.end()) {
                 error(base, "Unknown function '" + name->name + "'");
@@ -424,36 +549,7 @@ class TypeChecker : public Visitor {
                 return std::nullopt;
             }
             const auto& function = *found->second.signature;
-            for (std::size_t i = 0; i < apply.arguments.size(); ++i)
-                arguments.push_back(
-                    infer(*apply.arguments[i],
-                          i < function.parameters.size() &&
-                                  !function.parameters[i].type.isPrintArg()
-                              ? &function.parameters[i].type
-                              : nullptr));
-            const auto firstOptional = std::find_if(
-                function.parameters.begin(), function.parameters.end(),
-                [](const Parameter& p) { return p.defaultValue.has_value(); });
-            const auto required = static_cast<std::size_t>(
-                firstOptional - function.parameters.begin());
-            if (arguments.size() < required ||
-                arguments.size() > function.parameters.size())
-                error(
-                    expression,
-                    "Function '" + name->name + "' expects " +
-                        std::to_string(required) +
-                        (required == function.parameters.size()
-                             ? ""
-                             : " to " +
-                                   std::to_string(function.parameters.size())) +
-                        " arguments, got " + std::to_string(arguments.size()));
-            for (std::size_t i = 0;
-                 i < std::min(arguments.size(), function.parameters.size());
-                 ++i)
-                expect(*apply.arguments[i], arguments[i],
-                       function.parameters[i].type,
-                       "argument " + std::to_string(i + 1) + " of '" +
-                           name->name + "'");
+            checkArguments(apply.arguments, function, 0, expression);
             const Value::Call call{&function};
             if (!function.returnType.isInputLine())
                 return Value{function.returnType, call};
@@ -467,6 +563,21 @@ class TypeChecker : public Visitor {
             }
             conversions_.insert_or_assign(&expression, *expected);
             return Value{*expected, call};
+        }
+        if (const auto* member = std::get_if<MemberExpr>(&base.data)) {
+            const auto* concrete = receiver(*member, base);
+            if (!concrete) return std::nullopt;
+            for (std::size_t slot = 0; slot < concrete->methods.size();
+                 ++slot) {
+                const auto& method = concrete->methods[slot];
+                if (method.name != member->name) continue;
+                if (!access(method.isPrivate, method.owner, member->name, base))
+                    return std::nullopt;
+                checkArguments(apply.arguments, *method.function, 1,
+                               expression);
+                return Value{method.function->returnType,
+                             Value::Call{method.function, slot}};
+            }
         }
         const auto array = infer(base);
         for (const auto& argument : apply.arguments)
@@ -492,9 +603,11 @@ class TypeChecker : public Visitor {
 
 }  // namespace
 
-TypeInfo checkTypes(const std::vector<SourceFile>& files,
-                    std::vector<AnalysisError>& errors) {
-    TypeInfo result;
+std::vector<CheckedFunction> checkTypes(AnalysisResult& analysis) {
+    const auto& files = analysis.files;
+    auto& errors = analysis.errors;
+    Classes classes(analysis);
+    std::vector<CheckedFunction> result;
     Functions functions;
     for (const auto& file : files) {
         if (!file.tree) continue;
@@ -523,31 +636,24 @@ TypeInfo checkTypes(const std::vector<SourceFile>& files,
                 errors.push_back({file.name, location, std::move(message)});
                 symbol.invalid = true;
             };
-            if (function->external) {
-                const auto& external = *function->external;
-                constexpr std::string_view letters =
-                    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
-                if (external.symbol.empty() ||
-                    letters.find(external.symbol.front()) ==
-                        std::string_view::npos ||
-                    external.symbol.find_first_not_of(std::string(letters) +
-                                                      "0123456789") !=
-                        std::string::npos)
-                    reject(function->location, "Invalid external ASM symbol");
-                if (external.library.empty() ||
-                    external.library.find_first_of("\r\n,") !=
-                        std::string::npos ||
-                    external.library.find('\0') != std::string::npos)
-                    reject(function->location, "Invalid ASM library path");
-            }
-            if (isLibraryType(function->returnType) &&
+            if (function->external)
+                checkExternal(*function->external, [&](const char* message) {
+                    reject(function->location, message);
+                });
+            if (!classes.validate(function->returnType, file.name,
+                                  function->location))
+                symbol.invalid = true;
+            if (function->returnType.isLibraryType() &&
                 !(function->external && function->returnType.isInputLine()))
                 reject(function->location,
                        "InputLine is only allowed as an external result");
             std::unordered_set<std::string> parameters;
             bool optional = false;
             for (const auto& parameter : function->parameters) {
-                if (isLibraryType(parameter.type) &&
+                if (!classes.validate(parameter.type, file.name,
+                                      parameter.location))
+                    symbol.invalid = true;
+                if (parameter.type.isLibraryType() &&
                     !(function->external && parameter.type.isPrintArg()))
                     reject(parameter.location,
                            "PrintArg is only allowed as an external parameter");
@@ -573,20 +679,38 @@ TypeInfo checkTypes(const std::vector<SourceFile>& files,
             }
         }
     }
+    const auto check = [&](const Function& function, const std::string& source,
+                           const Block* body, const Expression* baseCall,
+                           const Type& owner = {}) {
+        if (!body) return;
+        const auto before = errors.size();
+        FunctionTypes types;
+        types.parameterIds = TypeChecker(function, source, functions, classes,
+                                         types, errors, owner)
+                                 .check(body, baseCall);
+        if (errors.size() == before)
+            result.push_back(
+                {source, &function, body, baseCall, std::move(types)});
+    };
     for (const auto& file : files) {
         if (!file.tree) continue;
-        for (const auto& function : file.tree->functions) {
-            const auto errorsBefore = errors.size();
-            result.parameterIds[function.get()] =
-                TypeChecker(*function, file.name, functions, result.expressions,
-                            result.declarations, result.conversions,
-                            result.visible, errors)
-                    .check();
-            if (errors.size() != errorsBefore ||
-                functions.at(function->name).invalid)
-                result.invalidFunctions.insert(function.get());
-        }
+        for (const auto& function : file.tree->functions)
+            if (!functions.at(function->name).invalid)
+                check(*function, file.name, function->body.get(), nullptr);
     }
+    // A concrete method can discover more specializations while being checked.
+    for (std::size_t i = 0; i < classes.bodies().size(); ++i) {
+        const auto member = classes.bodies()[i];
+        if (member.signature->external)
+            checkExternal(
+                *member.signature->external, [&](const char* message) {
+                    errors.push_back(
+                        {*member.source, member.signature->location, message});
+                });
+        check(*member.signature, *member.source, member.body, member.baseCall,
+              member.owner);
+    }
+    classes.exportLayouts();
     return result;
 }
 

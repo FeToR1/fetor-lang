@@ -10,7 +10,7 @@ function fibOnArrays(n as int) as int
         n
     end if
     dim data as int()
-    data = array(n + 1);
+    data = new(n + 1);
     dim i as int
     data(0) = 0;
     data(1) = 1;

@@ -69,8 +69,6 @@ BinaryOperator binaryOperatorOf(const antlr4::Token* token) {
             return BinaryOperator::GreaterEqual;
         case Parser::SHIFT_LEFT:
             return BinaryOperator::ShiftLeft;
-        case Parser::SHIFT_RIGHT:
-            return BinaryOperator::ShiftRight;
         case Parser::PLUS:
             return BinaryOperator::Add;
         case Parser::MINUS:
@@ -118,9 +116,22 @@ TypeKind typeKindOf(const antlr4::Token* token) {
         case Parser::STRING:
         case Parser::STRING_LIT:
             return TypeKind::String;
+        case Parser::INPUT_LINE:
+            return TypeKind::InputLine;
+        case Parser::PRINT_ARG:
+            return TypeKind::PrintArg;
         default:
             throw std::logic_error("Unexpected type or literal token");
     }
+}
+
+Type buildType(Parser::TypeRefContext* context);
+
+Type buildNamedType(Parser::NamedTypeContext* context) {
+    std::vector<Type> arguments;
+    for (auto* argument : context->typeRef())
+        arguments.push_back(buildType(argument));
+    return Type{context->IDENTIFIER()->getText(), std::move(arguments)};
 }
 
 Type buildType(Parser::TypeRefContext* context) {
@@ -132,12 +143,22 @@ Type buildType(Parser::TypeRefContext* context) {
         ranks.push_back(rank);
         context = array->typeRef();
     }
-    Type result = dynamic_cast<Parser::BuiltinTypeRefContext*>(context)
-                      ? Type{typeKindOf(context->getStart())}
-                      : Type{context->getText()};
-    if (result == Type{"InputLine"}) result = Type{TypeKind::InputLine};
-    if (result == Type{"PrintArg"}) result = Type{TypeKind::PrintArg};
+    Type result =
+        dynamic_cast<Parser::BuiltinTypeRefContext*>(context)
+            ? Type{typeKindOf(context->getStart())}
+            : buildNamedType(static_cast<Parser::CustomTypeRefContext*>(context)
+                                 ->namedType());
     result.arrayRanks.assign(ranks.rbegin(), ranks.rend());
+    return result;
+}
+
+ExprPtr buildExpression(Context* context);
+
+Arguments buildArguments(Parser::ExprListContext* context) {
+    Arguments result;
+    if (context)
+        for (auto* expression : context->expr())
+            result.push_back(buildExpression(expression));
     return result;
 }
 
@@ -145,7 +166,13 @@ ExprPtr buildExpression(Context* context) {
     if (auto* primary = dynamic_cast<Parser::PrimaryExprContext*>(context)) {
         if (primary->expr()) return buildExpression(primary->expr());
         auto* token = primary->getStart();
-        if (primary->IDENTIFIER())
+        if (primary->NEW()) {
+            NewExpr creation{{}, buildArguments(primary->exprList())};
+            if (auto* type = primary->namedType())
+                creation.type = buildNamedType(type);
+            return makeExpression(token, std::move(creation));
+        }
+        if (primary->IDENTIFIER() || primary->SELF())
             return makeExpression(token, NameExpr{token->getText()});
         return makeExpression(token,
                               LiteralExpr{typeKindOf(token), token->getText()});
@@ -157,11 +184,14 @@ ExprPtr buildExpression(Context* context) {
                                         buildExpression(unary->unaryExpr())});
     if (auto* call = dynamic_cast<Parser::PostfixExprContext*>(context);
         call && call->postfixExpr()) {
-        ApplyExpr apply{buildExpression(call->postfixExpr()), {}};
-        if (call->exprList())
-            for (auto* argument : call->exprList()->expr())
-                apply.arguments.push_back(buildExpression(argument));
-        return makeExpression(call->getStart(), std::move(apply));
+        auto base = buildExpression(call->postfixExpr());
+        if (call->DOT())
+            return makeExpression(
+                call->DOT()->getSymbol(),
+                MemberExpr{std::move(base), call->IDENTIFIER()->getText()});
+        return makeExpression(
+            call->getStart(),
+            ApplyExpr{std::move(base), buildArguments(call->exprList())});
     }
 
     // Binary rules alternate operands/operators; assignment recurses on the
@@ -169,16 +199,22 @@ ExprPtr buildExpression(Context* context) {
     auto result =
         buildExpression(static_cast<Context*>(context->children.front()));
     for (std::size_t i = 1; i < context->children.size(); i += 2) {
+        auto* shift =
+            dynamic_cast<Parser::ShiftOperatorContext*>(context->children[i]);
         auto* token =
-            static_cast<antlr4::tree::TerminalNode*>(context->children[i])
-                ->getSymbol();
+            shift
+                ? shift->getStart()
+                : static_cast<antlr4::tree::TerminalNode*>(context->children[i])
+                      ->getSymbol();
         auto right =
             buildExpression(static_cast<Context*>(context->children[i + 1]));
         if (token->getType() == Parser::ASSIGN) {
             result = makeExpression(
                 token, AssignExpr{std::move(result), std::move(right)});
         } else {
-            const auto kind = binaryOperatorOf(token);
+            const auto kind = shift && shift->rightShift()
+                                  ? BinaryOperator::ShiftRight
+                                  : binaryOperatorOf(token);
             if (auto* chain = std::get_if<ChainExpr>(&result->data);
                 chain && chain->operation == kind)
                 chain->rest.push_back(std::move(right));
@@ -208,7 +244,7 @@ Block buildBlock(Parser::BlockContext* context) {
 std::unique_ptr<Node> buildStatement(Parser::StatementContext* context) {
     if (auto* expression = context->expressionStatement())
         return buildExpression(expression->expr());
-    if (auto* declaration = context->varStatement()) {
+    if (auto* declaration = context->variableDecl()) {
         auto result = makeNode<Declaration>(declaration);
         result->type = buildType(declaration->typeRef());
         for (auto* identifier : declaration->identifierList()->IDENTIFIER())
@@ -252,23 +288,28 @@ std::unique_ptr<Node> buildStatement(Parser::StatementContext* context) {
     return makeNode<Break>(context->breakStatement());
 }
 
-std::unique_ptr<Function> buildFunction(Parser::SourceItemContext* context) {
+std::vector<Parameter> buildParameters(Parser::ArgListContext* list) {
+    std::vector<Parameter> parameters;
+    if (!list) return parameters;
+    for (auto* parameter : list->argDef()) {
+        std::optional<LiteralExpr> defaultValue;
+        if (auto* literal = parameter->literal())
+            defaultValue = LiteralExpr{typeKindOf(literal->getStart()),
+                                       literal->getText()};
+        parameters.push_back({parameter->IDENTIFIER()->getText(),
+                              buildType(parameter->typeRef()),
+                              locationOf(parameter->getStart()),
+                              std::move(defaultValue)});
+    }
+    return parameters;
+}
+
+std::unique_ptr<Function> buildFunction(Parser::FunctionDeclContext* context) {
     auto result = makeNode<Function>(context);
     auto* signature = context->funcSignature();
     result->name = signature->IDENTIFIER()->getText();
     result->returnType = buildType(signature->typeRef());
-    if (signature->argList()) {
-        for (auto* parameter : signature->argList()->argDef()) {
-            std::optional<LiteralExpr> defaultValue;
-            if (auto* literal = parameter->literal())
-                defaultValue = LiteralExpr{typeKindOf(literal->getStart()),
-                                           literal->getText()};
-            result->parameters.push_back({parameter->IDENTIFIER()->getText(),
-                                          buildType(parameter->typeRef()),
-                                          locationOf(parameter->getStart()),
-                                          std::move(defaultValue)});
-        }
-    }
+    result->parameters = buildParameters(signature->argList());
     if (context->DECLARE()) {
         const auto unquote = [](auto* token) {
             const auto text = token->getSymbol()->getText();
@@ -284,12 +325,50 @@ std::unique_ptr<Function> buildFunction(Parser::SourceItemContext* context) {
     return result;
 }
 
+Class buildClass(Parser::ClassDeclContext* context) {
+    Class result{context->IDENTIFIER()->getText(),
+                 locationOf(context->getStart())};
+    if (auto* parameters = context->identifierList())
+        for (auto* name : parameters->IDENTIFIER())
+            result.parameters.push_back(name->getText());
+    if (auto* parent = context->namedType())
+        result.parent = buildNamedType(parent);
+    for (auto* member : context->classMember()) {
+        const bool isPrivate = member->PRIVATE() != nullptr;
+        if (auto* field = member->variableDecl()) {
+            const auto type = buildType(field->typeRef());
+            for (auto* name : field->identifierList()->IDENTIFIER())
+                result.fields.push_back({name->getText(), type,
+                                         locationOf(name->getSymbol()),
+                                         isPrivate});
+        } else if (auto* constructor = member->constructorDecl()) {
+            ExprPtr base;
+            if (constructor->BASE())
+                base = makeExpression(
+                    constructor->BASE()->getSymbol(),
+                    BaseExpr{buildArguments(constructor->exprList())});
+            result.constructors.push_back(
+                {locationOf(constructor->getStart()),
+                 buildParameters(constructor->argList()), std::move(base),
+                 buildBlock(constructor->block())});
+        } else {
+            result.methods.push_back(
+                {buildFunction(member->functionDecl()), isPrivate});
+        }
+    }
+    return result;
+}
+
 }  // namespace
 
 std::unique_ptr<Program> buildTree(Parser::ProgramContext* program) {
     auto result = makeNode<Program>(program);
-    for (auto* function : program->sourceItem())
-        result->functions.push_back(buildFunction(function));
+    for (auto* item : program->sourceItem()) {
+        if (auto* function = item->functionDecl())
+            result->functions.push_back(buildFunction(function));
+        else
+            result->classes.push_back(buildClass(item->classDecl()));
+    }
     return result;
 }
 

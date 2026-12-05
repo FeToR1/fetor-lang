@@ -1,5 +1,5 @@
 add_library(
-    fetor_analysis STATIC src/calls.cpp src/cfg.cpp src/initialization.cpp
+    fetor_analysis STATIC src/calls.cpp src/classes.cpp src/cfg.cpp src/initialization.cpp
                           src/ops.cpp src/types.cpp
 )
 target_include_directories(fetor_analysis PUBLIC "${FETOR_PUBLIC_INCLUDE_DIR}")

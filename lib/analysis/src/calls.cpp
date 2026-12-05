@@ -6,12 +6,31 @@ namespace {
 struct CallCollector {
     const std::string& caller;
     CallGraph& graph;
+    const std::map<Type, const ClassLayout*>& classes;
+
+    void add(const std::string& callee) const {
+        graph.functions.insert(callee);
+        graph.edges.emplace(caller, callee);
+    }
+
+    void call(const CallOp& operation) const {
+        add(operation.function);
+        if (!operation.virtualSlot) return;
+        const auto& receiver = operation.arguments.front()->type;
+        for (const auto& [name, type] : classes) {
+            auto* ancestor = type;
+            while (ancestor->type != receiver && ancestor->parent)
+                ancestor = classes.at(*ancestor->parent);
+            if (ancestor->type == receiver)
+                add(type->methods.at(*operation.virtualSlot)->name);
+        }
+    }
 
     void operator()(const Op& operation) const {
-        if (const auto* call = std::get_if<CallOp>(&operation.data)) {
-            graph.functions.insert(call->function);
-            graph.edges.emplace(caller, call->function);
-        }
+        if (const auto* function = std::get_if<CallOp>(&operation.data))
+            call(*function);
+        if (const auto* object = std::get_if<ObjectOp>(&operation.data))
+            call(object->constructor);
         forEachOperand(operation, [&](const Op& operand) { (*this)(operand); });
     }
     void operator()(const OpPtr& operation) const { (*this)(*operation); }
@@ -34,8 +53,15 @@ CallGraph buildCallGraph(const AnalysisResult& analysis) {
         for (const auto& function : file.tree->functions)
             result.functions.insert(function->name);
     }
+    std::map<Type, const ClassLayout*> classes;
+    for (const auto& type : analysis.classes) classes.emplace(type.type, &type);
+    for (const auto& member : analysis.memberFunctions) {
+        const auto& function = *member.signature;
+        result.functions.insert(function.name);
+        result.displayNames.emplace(function.name, function.displayName);
+    }
     for (const auto& function : analysis.functions) {
-        const CallCollector collect{function.function->name, result};
+        const CallCollector collect{function.function->name, result, classes};
         for (const auto& block : function.blocks)
             std::visit(collect, block.terminator);
     }

@@ -5,7 +5,7 @@
 #include <variant>
 #include <vector>
 
-#include "fetor/source.h"
+#include "fetor/cfg.h"
 
 namespace fetor::detail {
 
@@ -13,19 +13,34 @@ struct ExpressionInfo {
     struct RValue {};
     struct Variable {
         LocalId id;
+        bool writable = true;
     };
     struct Index {};
     struct ArrayCreation {};
+    struct Field {
+        std::size_t slot;
+    };
     struct Call {
         const Function* signature;
+        std::optional<std::size_t> slot;
+    };
+    struct ObjectCreation {
+        const Function* constructor;
+    };
+    struct BaseCall {
+        const Function* constructor;
+        LocalId receiver;
     };
 
     Type type;
-    std::variant<RValue, Variable, Index, ArrayCreation, Call> category =
-        RValue{};
+    std::variant<RValue, Variable, Index, ArrayCreation, Field, Call,
+                 ObjectCreation, BaseCall>
+        category = RValue{};
     bool assignable() const {
-        return std::holds_alternative<Variable>(category) ||
-               std::holds_alternative<Index>(category);
+        if (const auto* variable = std::get_if<Variable>(&category))
+            return variable->writable;
+        return std::holds_alternative<Index>(category) ||
+               std::holds_alternative<Field>(category);
     }
 };
 
@@ -35,17 +50,24 @@ using DeclarationBindings =
     std::unordered_map<const Declaration*, std::vector<LocalId>>;
 using VisibleBindings = std::unordered_map<const Node*, std::vector<LocalId>>;
 
-struct TypeInfo {
+struct FunctionTypes {
     ExpressionTypes expressions;
     IntegerConversions conversions;
     DeclarationBindings declarations;
     VisibleBindings visible;
-    std::unordered_map<const Function*, std::vector<LocalId>> parameterIds;
-    std::unordered_set<const Function*> invalidFunctions;
+    std::unordered_map<const Declaration*, Type> localTypes;
+    std::vector<LocalId> parameterIds;
+};
+
+struct CheckedFunction {
+    std::string source;
+    const Function* function;
+    const Block* body;
+    const Expression* baseCall;
+    FunctionTypes types;
 };
 
 // Checks all AST nodes, including code that will later be removed from the CFG.
-TypeInfo checkTypes(const std::vector<SourceFile>& files,
-                    std::vector<AnalysisError>& errors);
+std::vector<CheckedFunction> checkTypes(AnalysisResult& analysis);
 
 }  // namespace fetor::detail

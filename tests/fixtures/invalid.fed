@@ -37,7 +37,7 @@ end function
 
 function wrongRank() as int
     dim grid as int(,)
-    grid = array(3);
+    grid = new(3);
     0
 end function
 
@@ -46,5 +46,34 @@ function notWritable() as int
     0
 end function
 
+class Parent
+    function count() as int 0 end function
+end class
+class BadOverride extends Parent
+    function count(x as int) as int x end function
+end class
+
+class WithConstructor
+    constructor(x as int) end constructor
+end class
+class MissingBaseArguments extends WithConstructor
+end class
+
+class Hidden
+    private dim x as int
+end class
+function privateField(a as Hidden) as int a.x end function
+
+class Left extends Right end class
+class Right extends Left end class
+
+class Box<T> end class
+function missingTypeArgument() as int dim a as Box 0 end function
+
+class BadResult
+    constructor() 3 end constructor
+end class
+
+function missingArrayContext() as int new(1); 0 end function
 function missingInputContext() as int print(read()); 0 end function
 function valid() as int 0 end function

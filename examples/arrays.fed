@@ -1,7 +1,5 @@
 # Arrays: references, dimensions and mutation.
 
-# Custom types still have no VM representation.
-function external(value as Item(,)) as Item()
 
 function increment(data as int()) as int
     data(0) = data(0) + 1;

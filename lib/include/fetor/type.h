@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -12,6 +13,7 @@ namespace fetor {
 // Builtins and the internal unknown state; custom types carry a name instead.
 enum class TypeKind {
     Undefined,
+    Void,
     Bool,
     Byte,
     Int,
@@ -28,6 +30,8 @@ inline const char* spelling(TypeKind kind) {
     switch (kind) {
         case TypeKind::Undefined:
             return "<undefined>";
+        case TypeKind::Void:
+            return "void";
         case TypeKind::Bool:
             return "bool";
         case TypeKind::Byte:
@@ -56,21 +60,32 @@ class Type {
    public:
     Type() = default;
     explicit Type(TypeKind builtin) : base_(builtin) {}
-    explicit Type(std::string name) : base_(std::move(name)) {
+    explicit Type(std::string name, std::vector<Type> arguments = {})
+        : base_(std::move(name)), arguments_(std::move(arguments)) {
         if (std::get<std::string>(base_).empty())
             throw std::invalid_argument("A custom type needs a name");
     }
 
     std::vector<std::size_t> arrayRanks;  // int()(,) has ranks {1, 2}.
 
+    const std::string* customName() const {
+        return std::get_if<std::string>(&base_);
+    }
+    const std::vector<Type>& arguments() const { return arguments_; }
+    bool isObject() const { return !isArray() && customName(); }
+    bool isLibraryType() const {
+        const auto* kind = std::get_if<TypeKind>(&base_);
+        return kind &&
+               (*kind == TypeKind::InputLine || *kind == TypeKind::PrintArg);
+    }
+    bool isVoid() const { return isScalar(TypeKind::Void); }
     bool isArray() const { return !arrayRanks.empty(); }
     bool isInputLine() const { return isScalar(TypeKind::InputLine); }
     bool isPrintArg() const { return isScalar(TypeKind::PrintArg); }
     bool isBuiltinScalar() const {
         const auto* builtin = std::get_if<TypeKind>(&base_);
         return !isArray() && builtin && *builtin != TypeKind::Undefined &&
-               *builtin != TypeKind::InputLine &&
-               *builtin != TypeKind::PrintArg;
+               *builtin != TypeKind::Void && !isLibraryType();
     }
     bool isScalar(TypeKind expected) const {
         const auto* builtin = std::get_if<TypeKind>(&base_);
@@ -101,12 +116,25 @@ class Type {
         return result;
     }
     bool operator==(const Type& other) const {
-        return base_ == other.base_ && arrayRanks == other.arrayRanks;
+        return base_ == other.base_ && arguments_ == other.arguments_ &&
+               arrayRanks == other.arrayRanks;
     }
     bool operator!=(const Type& other) const { return !(*this == other); }
+    bool operator<(const Type& other) const {
+        return std::tie(base_, arguments_, arrayRanks) <
+               std::tie(other.base_, other.arguments_, other.arrayRanks);
+    }
     std::string toString() const {
         const auto* name = std::get_if<std::string>(&base_);
         std::string result = name ? *name : spelling(std::get<TypeKind>(base_));
+        if (!arguments_.empty()) {
+            result += '<';
+            for (std::size_t i = 0; i < arguments_.size(); ++i) {
+                if (i) result += ", ";
+                result += arguments_[i].toString();
+            }
+            result += '>';
+        }
         for (const auto rank : arrayRanks)
             result += '(' + std::string(rank - 1, ',') + ')';
         return result;
@@ -114,6 +142,7 @@ class Type {
 
    private:
     std::variant<TypeKind, std::string> base_ = TypeKind::Undefined;
+    std::vector<Type> arguments_;
 };
 
 inline Type promotedInteger(const Type& type) {

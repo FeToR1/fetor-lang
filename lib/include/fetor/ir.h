@@ -146,12 +146,26 @@ struct ArrayAddress {
     Operand array;
     std::uint32_t rank;
 };
+struct AllocateObject {
+    FrameSlot target;
+    std::uint32_t fields;
+    std::string table;
+};
+struct FieldAddress {
+    FrameSlot target, object;
+    std::uint32_t slot;
+};
+struct VirtualCall {
+    FrameSlot object;
+    std::uint32_t slot;
+};
 struct Halt {};
 using InstructionData =
     std::variant<Initialize, SetFP, Arithmetic64, Compare64, Jump,
                  JumpIfNonzero, Call, Enter, Return, GetRV64, Push64, Drop,
                  SetRV64, Move64, Negate64, BitNot64, ConvertInteger,
-                 CheckShift32, ParseInput, AllocateArray, ArrayAddress, Halt>;
+                 CheckShift32, ParseInput, AllocateArray, ArrayAddress,
+                 AllocateObject, FieldAddress, VirtualCall, Halt>;
 
 using ExpressionId =
     std::size_t;  // Index in the containing function's expressions.
@@ -219,9 +233,22 @@ struct AssemblyLibrary {
     SourceOrigin origin;
 };
 
+struct ObjectField {
+    std::string name;
+    Type type;
+};
+struct MethodTable {
+    std::string label;
+    Type type;
+    SourceOrigin origin;
+    std::vector<ObjectField> fields;
+    std::vector<CodeLabel> methods;
+};
+
 struct Program {
     std::vector<CodeFragment> code;
     std::vector<ConstantData> constants;
+    std::vector<MethodTable> methodTables;
     std::vector<ReservedData> data;
     DebugInfo debug;
     std::vector<AssemblyLibrary> libraries;

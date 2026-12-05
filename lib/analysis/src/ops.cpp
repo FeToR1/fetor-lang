@@ -65,29 +65,69 @@ struct LowerExpression {
         auto value = ops.build(*assignment.value);
         if (auto* local = std::get_if<LocalBinding>(&target->data))
             return AssignOp{std::move(*local), std::move(value)};
-        return AssignOp{std::move(std::get<IndexOp>(target->data)),
+        if (auto* index = std::get_if<IndexOp>(&target->data))
+            return AssignOp{std::move(*index), std::move(value)};
+        return AssignOp{std::move(std::get<FieldOp>(target->data)),
                         std::move(value)};
     }
-    Op::Data operator()(const ApplyExpr& apply) const {
-        std::vector<OpPtr> arguments;
-        for (const auto& argument : apply.arguments)
-            arguments.push_back(ops.build(*argument));
-        if (std::holds_alternative<ExpressionInfo::ArrayCreation>(
-                info.category))
-            return ArrayOp{std::move(arguments)};
-        if (std::holds_alternative<ExpressionInfo::Index>(info.category))
-            return IndexOp{ops.build(*apply.base), std::move(arguments)};
-        const auto& function =
-            *std::get<ExpressionInfo::Call>(info.category).signature;
-        for (auto i = arguments.size(); i < function.parameters.size(); ++i) {
+
+    std::vector<OpPtr> arguments(const Arguments& values) const {
+        std::vector<OpPtr> result;
+        for (const auto& value : values) result.push_back(ops.build(*value));
+        return result;
+    }
+
+    CallOp call(const Function& function, std::vector<OpPtr> args,
+                std::size_t omitted,
+                std::optional<std::size_t> slot = {}) const {
+        for (auto i = args.size() + omitted; i < function.parameters.size();
+             ++i) {
             const auto& parameter = function.parameters[i];
             const auto& literal = *parameter.defaultValue;
-            arguments.push_back(
+            args.push_back(
                 convert(std::make_unique<Op>(location, Type{literal.type},
                                              LiteralOp{literal.spelling}),
                         parameter.type));
         }
-        return CallOp{function.name, std::move(arguments)};
+        return {function.name, std::move(args), slot};
+    }
+
+    Op::Data operator()(const ApplyExpr& apply) const {
+        auto args = arguments(apply.arguments);
+        if (std::holds_alternative<ExpressionInfo::Index>(info.category))
+            return IndexOp{ops.build(*apply.base), std::move(args)};
+        const auto& method = std::get<ExpressionInfo::Call>(info.category);
+        if (method.slot) {
+            const auto& member = std::get<MemberExpr>(apply.base->data);
+            args.insert(args.begin(), ops.build(*member.object));
+        }
+        return call(*method.signature, std::move(args), 0, method.slot);
+    }
+    Op::Data operator()(const MemberExpr& member) const {
+        return FieldOp{ops.build(*member.object),
+                       std::get<ExpressionInfo::Field>(info.category).slot,
+                       member.name};
+    }
+    Op::Data operator()(const NewExpr& creation) const {
+        auto args = arguments(creation.arguments);
+        if (std::holds_alternative<ExpressionInfo::ArrayCreation>(
+                info.category))
+            return ArrayOp{std::move(args)};
+        const auto& constructor =
+            *std::get<ExpressionInfo::ObjectCreation>(info.category)
+                 .constructor;
+        return ObjectOp{call(constructor, std::move(args), 1)};
+    }
+    Op::Data operator()(const BaseExpr& base) const {
+        const auto& target = std::get<ExpressionInfo::BaseCall>(info.category);
+        const auto& function = *target.constructor;
+        auto args = arguments(base.arguments);
+        args.insert(args.begin(),
+                    std::make_unique<Op>(
+                        location, function.parameters.front().type,
+                        LocalBinding{target.receiver,
+                                     function.parameters.front().name}));
+        return call(function, std::move(args), 0);
     }
 };
 

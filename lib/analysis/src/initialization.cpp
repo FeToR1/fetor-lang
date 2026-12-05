@@ -152,9 +152,8 @@ class InitializationChecker {
                     state.insert(local.id);
                     return state;
                 },
-                [&](const IndexOp& index) {
-                    // An element's address reads the array and its indices.
-                    return evaluateOperands(index, std::move(state)).after();
+                [&](const auto& place) {
+                    return evaluateOperands(place, std::move(state)).after();
                 },
             },
             target);
@@ -215,8 +214,9 @@ class InitializationChecker {
     Flow evaluate(const IndexOp& index, State state) {
         return evaluateOperands(index, std::move(state));
     }
-    Flow evaluate(const CallOp& call, State state) {
-        return evaluateOperands(call, std::move(state));
+    template <typename Node>
+    Flow evaluate(const Node& node, State state) {
+        return evaluateOperands(node, std::move(state));
     }
     template <typename Node>
     Flow evaluateOperands(const Node& node, State state) {

@@ -218,6 +218,20 @@ struct AssemblyWriter {
         copy("arrayaddr", instruction.target, instruction.array);
         output << ", " << instruction.rank;
     }
+    void operator()(const AllocateObject& instruction) const {
+        output << "allocobj ";
+        operand(instruction.target);
+        output << ", " << instruction.fields << ", " << instruction.table;
+    }
+    void operator()(const FieldAddress& instruction) const {
+        copy("fieldaddr", instruction.target, instruction.object);
+        output << ", " << instruction.slot;
+    }
+    void operator()(const VirtualCall& instruction) const {
+        output << "vcall ";
+        operand(instruction.object);
+        output << ", " << instruction.slot;
+    }
     void operator()(const Halt&) const { output << "hlt"; }
 };
 
@@ -234,7 +248,7 @@ void writeAssembly(const Program& program, std::ostream& destination) {
             output << '\n';
         }
     }
-    if (!program.constants.empty()) {
+    if (!program.constants.empty() || !program.methodTables.empty()) {
         output << "\n[section name=literals, bank=Constants, start=0]\n";
         for (const auto& constant : program.constants)
             std::visit(Overloaded{
@@ -254,6 +268,11 @@ void writeAssembly(const Program& program, std::ostream& destination) {
                            },
                        },
                        constant.value);
+        for (const auto& table : program.methodTables) {
+            output << table.label << ": dd " << table.methods.size() << '\n';
+            for (const auto& method : table.methods)
+                output << "    dd " << method.name << '\n';
+        }
     }
     if (!program.data.empty()) {
         output << "\n[section name=variables, bank=Data, start=0]\n";

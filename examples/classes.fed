@@ -1,0 +1,52 @@
+declare function print(value as PrintArg, newline as bool = true) as int lib "../vm/libfed.asm"
+
+class Vehicle<T>
+    private dim id as T
+
+    constructor(id as T)
+        self.id = id;
+    end constructor
+
+    public function getId() as T
+        self.id
+    end function
+
+    public function wheels() as int
+        4
+    end function
+end class
+
+class Truck<T> extends Vehicle<T>
+    public dim capacity as int
+
+    constructor(id as T, capacity as int)
+        base(id);
+        self.capacity = capacity;
+    end constructor
+
+    public function wheels() as int
+        6
+    end function
+end class
+
+function wheelCounts(vehicle as Vehicle<int>, n as int) as int(,)
+    dim counts as int(,)
+    counts = new(n + 1, 2);
+    counts(n, 0) = vehicle.getId();
+    counts(n, 1) = vehicle.wheels();
+    counts
+end function
+
+function main() as int
+    dim truck as Truck<int>
+    dim vehicle as Vehicle<int>
+    dim counts as int(,)
+
+    truck = new(42, 5000);
+    vehicle = truck;
+    counts = wheelCounts(vehicle, 1);
+    print(counts(1, 0));
+    print(counts(1, 1));
+    print(truck.capacity);
+    0
+end function

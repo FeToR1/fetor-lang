@@ -65,6 +65,7 @@ struct Parameter {
     Type type;
     SourceLocation location;
     std::optional<LiteralExpr> defaultValue;
+    bool isReceiver = false;
 };
 
 struct Block : Visitable<Block> {
@@ -104,9 +105,23 @@ struct ApplyExpr {
     std::vector<std::unique_ptr<Expression>> arguments;
 };
 
+using Arguments = std::vector<std::unique_ptr<Expression>>;
+struct NewExpr {
+    std::optional<Type> type;
+    Arguments arguments;
+};
+struct MemberExpr {
+    std::unique_ptr<Expression> object;
+    std::string name;
+};
+struct BaseExpr {
+    Arguments arguments;
+};
+
 struct Expression : Visitable<Expression> {
-    using Data = std::variant<NameExpr, LiteralExpr, UnaryExpr, ChainExpr,
-                              AssignExpr, ApplyExpr>;
+    using Data =
+        std::variant<NameExpr, LiteralExpr, UnaryExpr, ChainExpr, AssignExpr,
+                     ApplyExpr, NewExpr, MemberExpr, BaseExpr>;
     Expression(SourceLocation location, Data data)
         : Visitable(location), data(std::move(data)) {}
     Data data;
@@ -134,6 +149,18 @@ template <typename Action>
 void forEachOperand(const ApplyExpr& apply, Action action) {
     action(*apply.base);
     for (const auto& argument : apply.arguments) action(*argument);
+}
+template <typename Action>
+void forEachOperand(const MemberExpr& member, Action action) {
+    action(*member.object);
+}
+template <typename Action>
+void forEachOperand(const NewExpr& creation, Action action) {
+    for (const auto& argument : creation.arguments) action(*argument);
+}
+template <typename Action>
+void forEachOperand(const BaseExpr& base, Action action) {
+    for (const auto& argument : base.arguments) action(*argument);
 }
 template <typename Action>
 void forEachOperand(const Expression& expression, Action action) {
@@ -190,12 +217,41 @@ struct Function : Visitable<Function> {
     std::vector<Parameter> parameters;
     Type returnType;
     std::optional<ExternalFunction> external;
+    std::string displayName;  // Qualified name of a concrete member.
+    bool isConstructor() const { return returnType.isVoid(); }
     std::unique_ptr<Block> body;  // nullptr means a declaration without a body.
+};
+
+struct Field {
+    std::string name;
+    Type type;
+    SourceLocation location;
+    bool isPrivate;
+};
+struct Method {
+    std::unique_ptr<Function> function;
+    bool isPrivate;
+};
+struct Constructor {
+    SourceLocation location;
+    std::vector<Parameter> parameters;
+    std::unique_ptr<Expression> baseCall;
+    Block body;
+};
+struct Class {
+    std::string name;
+    SourceLocation location;
+    std::vector<std::string> parameters;
+    std::optional<Type> parent;
+    std::vector<Field> fields;
+    std::vector<Method> methods;
+    std::vector<Constructor> constructors;
 };
 
 struct Program : Visitable<Program> {
     using Visitable::Visitable;
     std::vector<std::unique_ptr<Function>> functions;
+    std::vector<Class> classes;
 };
 
 }  // namespace fetor

@@ -34,7 +34,13 @@ void checkDiagnostics() {
              {"expected bool, got int", 1},
              {"dimension count", 1},
              {"Assignment target", 1},
-             {"typed context", 1},
+             {"must match the inherited signature", 1},
+             {"expects 1 arguments", 1},
+             {"is private", 1},
+             {"Inheritance cycle", 1},
+             {"expects 1 type arguments", 1},
+             {"cannot return a value", 1},
+             {"typed context", 2},
          }) {
         const auto actual = std::count_if(
             rejected.errors.begin(), rejected.errors.end(),
@@ -81,6 +87,29 @@ void checkExternalCalls() {
     const auto rejected = generate(collision);
     require(std::holds_alternative<std::vector<AnalysisError>>(rejected),
             "An import must not resolve to a generated label");
+}
+
+void checkClasses() {
+    const auto example = analyzeFiles({"examples/classes.fed"});
+    const auto program = compile(example, true);
+    const auto assembly = listing(program);
+    require(program.methodTables.size() == 1,
+            "The same type shares a method table");
+    const auto& table = program.methodTables.front();
+    require(
+        table.type.toString() == "Truck<int>" && table.fields.size() == 2 &&
+            table.fields[0].name == "id" &&
+            table.fields[1].name == "capacity" && table.methods.size() == 2 &&
+            assembly.find("vcall ") != std::string::npos &&
+            assembly.find("allocobj ") != std::string::npos &&
+            assembly.find("fieldaddr ") != std::string::npos,
+        "The specialized layout and dispatch must keep the inherited slots");
+
+    const auto nested = analyzeFiles({"tests/fixtures/nested_types.fed"});
+    const auto nestedProgram = compile(nested, true);
+    require(nestedProgram.methodTables.size() == 2 &&
+                listing(nestedProgram).find("sar64 ") != std::string::npos,
+            "Nested type arguments and an adjacent >> must both compile");
 }
 
 void checkCodegen() {
@@ -153,6 +182,7 @@ int main() {
         checkLanguage();
         checkDiagnostics();
         checkExternalCalls();
+        checkClasses();
         checkCodegen();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

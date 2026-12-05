@@ -118,6 +118,10 @@ architecture Fetor {
             pushValue = { 00100110 },
             shift32Check = { 01001110 }
         };
+        encode callTarget sequence = alternatives {
+            directTarget = { 00100010, off32 as target },
+            virtualTarget = { 01010011, disp32 as receiver, off32 as slot }
+        };
         /* PDSL has no trap statement. The guarded invalid byte read raises
            the engine's memory exception before an out-of-bounds access.
            Check the whole pointer/value range, not just its first address:
@@ -399,14 +403,34 @@ architecture Fetor {
             pc = target;
         };
         /* Stack grows upwards in Data. Validate before modifying the frame. */
-        instruction call = { 00100010, off32 as target } {
-            if target > 0xffff || pc + 5 > 0xffff then { let invalid = Code[0x10000]; }
+        instruction call = { sequence callTarget } {
+            let destination = 0;
+            let returnAddress = pc + 5;
+            when directTarget then destination = target;
+            when virtualTarget then {
+                let source = fp + receiver;
+                if receiver >= 0x80000000 then source = source - 0x100000000;
+                if source < 0 || source > 0xfff8 then { let invalid = Data[0x10000]; }
+                let object = Data:8[source];
+                if object == 0 || object < hp || object > 0xfff8 then {
+                    let invalid = Data[0x10000];
+                }
+                let table = Data:4[object];
+                if table > 0xfffc then { let invalid = Constants[0x10000]; }
+                let count = Constants:4[table];
+                if slot >= count || count > (0x10000 - (table + 4)) / 4 then {
+                    let invalid = Constants[0x10000];
+                }
+                destination = Constants:4[table + 4 + slot * 4];
+                returnAddress = pc + 9;
+            }
+            if destination > 0xffff || returnAddress > 0xffff then { let invalid = Code[0x10000]; }
             if sp < fp || sp > 0xfff8 || sp + 8 > hp then { let invalid = Data[0x10000]; }
             Data:4[sp] = fp;
-            Data:4[sp + 4] = pc + 5;
+            Data:4[sp + 4] = returnAddress;
             fp = sp + 8;
             sp = fp;
-            pc = target;
+            pc = destination;
         };
         instruction enter = { 00100011, off32 as size } {
             if fp > 0x10000 || size > 0x10000 - fp || fp + size > hp || sp != fp then {
@@ -679,6 +703,49 @@ architecture Fetor {
             Data:8[address] = result;
             pc = pc + 14;
         };
+        /* Objects: method table address[32], field count[32], 64-bit fields.
+           The Constants table starts with its method count, then Code addresses. */
+        instruction allocateObject = { 01010001, disp32 as dst,
+                                       off32 as fields, off32 as table } {
+            let address = fp + dst;
+            if dst >= 0x80000000 then address = address - 0x100000000;
+            if address < 0 || address > 0xfff8 || table > 0xfffc ||
+               fields > 0x1fff || sp < fp || sp > hp || hp > 0x10000 then {
+                let invalid = Data[0x10000];
+            }
+            let bytes = 8 + fields * 8;
+            if bytes > hp - sp then { let invalid = Data[0x10000]; }
+            let start = hp - bytes;
+            Data:4[start] = table;
+            Data:4[start + 4] = fields;
+            let index = 0;
+            while index < fields do {
+                Data:8[start + 8 + index * 8] = 0;
+                index = index + 1;
+            }
+            hp = start;
+            Data:8[address] = start;
+            pc = pc + 13;
+        };
+        instruction fieldAddress = { 01010010, disp32 as dst,
+                                     disp32 as receiver, off32 as slot } {
+            let address = fp + dst;
+            if dst >= 0x80000000 then address = address - 0x100000000;
+            let source = fp + receiver;
+            if receiver >= 0x80000000 then source = source - 0x100000000;
+            if source < 0 || source > 0xfff8 ||
+               address < 0 || address > 0xfff8 then { let invalid = Data[0x10000]; }
+            let object = Data:8[source];
+            if object == 0 || object < hp || object > 0xfff8 then {
+                let invalid = Data[0x10000];
+            }
+            let count = Data:4[object + 4];
+            if slot >= count || count > (0x10000 - (object + 8)) / 8 then {
+                let invalid = Data[0x10000];
+            }
+            Data:8[address] = object + 8 + slot * 8;
+            pc = pc + 13;
+        };
         instruction drop = { 00100111, off32 as size } {
             if sp < fp || sp > 0x10000 || sp > hp || size > sp - fp then {
                 let invalid = Data[0x10000];
@@ -884,7 +951,11 @@ architecture Fetor {
         mnemonic checkshift32 for source64 (...) source when shift32Check;
         mnemonic jnz for source64 (...) conditionalTarget when nonzeroJump;
         mnemonic jmp for jump (target) "{1}";
-        mnemonic call (target) "{1}";
+        format callOperands of
+            (target) "{1}" when directTarget,
+            (receiver, slot) "[FP{1}], {2}" when virtualTarget;
+        mnemonic call for call (...) callOperands when directTarget;
+        mnemonic vcall for call (...) callOperands when virtualTarget;
         mnemonic enter (size) "{1}";
         mnemonic ret();
         mnemonic getrv64 for destination64 (...) destination when resultStore;
@@ -930,5 +1001,7 @@ architecture Fetor {
         mnemonic allocarray for allocateArray (...) allocation;
         mnemonic arrayaddr for arrayQuery (...) arrayOperands when elementAddress;
         mnemonic arraylen for arrayQuery (...) arrayOperands when dimensionLength;
+        mnemonic allocobj for allocateObject (dst, fields, table) "[FP{1}], {2}, {3}";
+        mnemonic fieldaddr for fieldAddress (dst, receiver, slot) "[FP{1}], [FP{2}], {3}";
         mnemonic hlt();
 }

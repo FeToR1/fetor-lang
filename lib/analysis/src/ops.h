@@ -8,11 +8,11 @@ namespace fetor::detail {
 // Converts AST expressions into owned operation trees.
 class OpBuilder {
    public:
-    explicit OpBuilder(const TypeInfo& types) : types_(types) {}
+    explicit OpBuilder(const FunctionTypes& types) : types_(types) {}
     std::unique_ptr<Op> build(const Expression& expression) const;
 
    private:
-    const TypeInfo& types_;
+    const FunctionTypes& types_;
 };
 
 }  // namespace fetor::detail

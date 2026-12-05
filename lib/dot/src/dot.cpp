@@ -36,7 +36,10 @@ std::string escapeDot(const std::string& text) {
 }
 
 std::string functionText(const Function& function) {
-    std::string label = "function: " + function.name + '(';
+    const auto& name =
+        function.displayName.empty() ? function.name : function.displayName;
+    std::string label =
+        (function.isConstructor() ? "" : "function: ") + name + '(';
     for (std::size_t i = 0; i < function.parameters.size(); ++i) {
         if (i) label += ", ";
         const auto& parameter = function.parameters[i];
@@ -45,7 +48,8 @@ std::string functionText(const Function& function) {
             label += " = " + parameter.defaultValue->spelling;
     }
     label += ')';
-    label += " as " + function.returnType.toString();
+    if (!function.isConstructor())
+        label += " as " + function.returnType.toString();
     if (function.external) {
         label += " lib " + function.external->library;
         if (function.external->symbol != function.name)
@@ -68,6 +72,13 @@ std::string label(const AssignExpr&) { return "operator: ="; }
 std::string label(const AssignOp&) { return "operator: ="; }
 std::string label(const ApplyExpr&) { return "callOrIndexer"; }
 std::string label(const CallOp&) { return "call"; }
+std::string label(const NewExpr& creation) {
+    return creation.type ? "new " + creation.type->toString() : "new";
+}
+std::string label(const BaseExpr&) { return "base"; }
+std::string label(const MemberExpr& member) { return "." + member.name; }
+std::string label(const FieldOp& field) { return "." + field.name; }
+std::string label(const ObjectOp&) { return "new"; }
 std::string label(const IndexOp&) { return "index"; }
 template <typename T>
 std::string label(const UnaryNode<T>& unary) {
@@ -107,6 +118,26 @@ class DotWriter : public Visitor {
     void visit(const Program& program) override {
         const auto id = node("program");
         for (const auto& function : program.functions) edge(id, *function);
+        for (const auto& type : program.classes) {
+            const auto classId = node("class " + type.name);
+            edge(id, classId, {});
+            for (const auto& parameter : type.parameters)
+                edge(classId, node(parameter), "type parameter");
+            if (type.parent)
+                edge(classId, node(type.parent->toString()), "extends");
+            for (const auto& field : type.fields)
+                edge(classId, node(field.name + " as " + field.type.toString()),
+                     "field");
+            for (const auto& method : type.methods)
+                edge(classId, *method.function);
+            for (const auto& constructor : type.constructors) {
+                const auto constructorId = node("constructor");
+                edge(classId, constructorId, {});
+                if (constructor.baseCall)
+                    edge(constructorId, *constructor.baseCall);
+                edge(constructorId, constructor.body);
+            }
+        }
     }
 
     void visit(const Function& function) override {
@@ -217,6 +248,12 @@ class DotWriter : public Visitor {
         for (std::size_t i = 0; i < index.indices.size(); ++i)
             operand(id, *index.indices[i], "index " + std::to_string(i + 1));
     }
+    void children(std::size_t id, const FieldOp& field, const Type&) {
+        operand(id, *field.object, "receiver");
+    }
+    void children(std::size_t id, const ObjectOp& object, const Type& type) {
+        children(id, object.constructor, type);
+    }
     void children(std::size_t id, const AssignOp& assignment,
                   const Type& type) {
         const auto target =
@@ -311,8 +348,13 @@ void writeDot(const FunctionCFG& graph, std::ostream& output) {
 
 void writeDot(const CallGraph& graph, std::ostream& output) {
     output << "digraph FETOR_CALLS {\n";
-    for (const auto& name : graph.functions)
-        output << "  \"" << escapeDot(name) << "\";\n";
+    for (const auto& name : graph.functions) {
+        output << "  \"" << escapeDot(name) << '\"';
+        if (const auto found = graph.displayNames.find(name);
+            found != graph.displayNames.end())
+            output << " [label=\"" << escapeDot(found->second) << "\"]";
+        output << ";\n";
+    }
     for (const auto& [caller, callee] : graph.edges)
         output << "  \"" << escapeDot(caller) << "\" -> \"" << escapeDot(callee)
                << "\";\n";
