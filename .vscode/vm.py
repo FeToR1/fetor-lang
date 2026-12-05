@@ -10,6 +10,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 from mi_bridge import MiBridge
@@ -17,7 +18,15 @@ from mi_bridge import MiBridge
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build/vm"
 TIMEOUT, POLL, STARTUP, ASSEMBLY = 30, 2, 45, 120
+ASSEMBLY_QUERY = 10
 GUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+
+
+def decode_client_output(data):
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("oem" if os.name == "nt" else "utf-8", errors="replace")
 
 
 class Remote:
@@ -68,6 +77,10 @@ class Remote:
 
     def request(self, *args, timeout=None):
         timeout = TIMEOUT if timeout is None else timeout
+        operation = next(
+            (flag for flag in ("-s", "-r", "-g", "-l") if flag in args), args[0]
+        )
+        started = time.monotonic()
         try:
             result = subprocess.run(
                 self.command + list(map(str, args)),
@@ -76,21 +89,24 @@ class Remote:
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=timeout,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except subprocess.TimeoutExpired:
+            self.log(
+                f"RemoteTasks {operation} timed out after {time.monotonic() - started:.2f}s"
+            )
             raise TimeoutError(
-                f"RemoteTasks request timed out after {timeout}s"
+                f"RemoteTasks {operation} request timed out after {timeout:g}s"
             ) from None
-        text = result.stdout + result.stderr
-        self.log(text.strip())
+        text = decode_client_output(result.stdout) + decode_client_output(result.stderr)
+        self.log(
+            f"RemoteTasks {operation} took {time.monotonic() - started:.2f}s "
+            f"(exit {result.returncode})\n{text.strip()}"
+        )
         return result.returncode, text
 
-    def state(self, task):
-        code, text = self.request("-g", task)
+    def state(self, task, *, timeout=None):
+        code, text = self.request("-g", task, timeout=timeout)
         state = re.search(r"(?m)^Task state:\s*(\w+)", text)
         if not state:
             raise ConnectionError(text.strip() or "Cannot read server status")
@@ -109,9 +125,9 @@ class Remote:
             for task, detail in re.findall(pattern, text)
         }
 
-    def error(self, task, result="stderr.txt"):
+    def error(self, task, result="stderr.txt", *, timeout=None):
         try:
-            _, text = self.request("-g", task, "-r", result, "-q")
+            _, text = self.request("-g", task, "-r", result, "-q", timeout=timeout)
         except (OSError, TimeoutError) as error:
             text = str(error)
         (OUT / "last-run-stderr.txt").write_text(text, "utf-8")
@@ -136,9 +152,8 @@ class Remote:
         for path in paths:
             if path.suffix.lower() != ".asm" or not path.is_file() or "," in str(path):
                 raise RuntimeError(f"Invalid ASM listing path: {path}")
-        self.tell("Assembling " + ", ".join(path.name for path in paths))
+        self.tell("Submitting assembly for " + ", ".join(path.name for path in paths))
         code, text = self.request(
-            "-w",
             "-id",
             "-q",
             "-s",
@@ -151,25 +166,65 @@ class Remote:
             "Fetor",
             "asmListing",
             ",".join(map(str, paths)),
-            timeout=ASSEMBLY,
         )
         task = re.search(GUID, text)
-        if not task:
+        if code or not task:
             raise RuntimeError("Assembly could not start: " + text.strip())
-        if code:
-            raise RuntimeError("Assembly failed: " + self.error(task[0], "stdout.txt"))
-        download = OUT / "current.ptptb.download"
-        download.unlink(missing_ok=True)
-        try:
-            code, text = self.request(
-                "-g", task[0], "-r", "out.ptptb", "-q", "-o", download
-            )
-            if code or not download.is_file() or not download.stat().st_size:
-                raise RuntimeError("Binary download failed: " + text.strip())
-            download.replace(OUT / "current.ptptb")
-        finally:
-            download.unlink(missing_ok=True)
-        return OUT / "current.ptptb"
+        task = task[0]
+        self.tell(f"Assembly task {task} submitted")
+        return self.collect_assembly(task)
+
+    def collect_assembly(self, task):
+        deadline = time.monotonic() + ASSEMBLY
+        result = OUT / "current.ptptb"
+        finished = False
+        failure = ""
+        with tempfile.TemporaryDirectory(dir=OUT, prefix="assembly-") as directory:
+            download = Path(directory) / "out.ptptb"
+            while (remaining := deadline - time.monotonic()) > 0:
+                try:
+                    if not finished:
+                        state, code = self.state(
+                            task, timeout=min(ASSEMBLY_QUERY, remaining)
+                        )
+                        failure = ""
+                        if state not in ("Starting", "Working"):
+                            if state != "Finished" or code:
+                                detail = self.error(
+                                    task, "stdout.txt", timeout=ASSEMBLY_QUERY
+                                )
+                                raise RuntimeError(
+                                    f"Assembly {task} failed ({state}, exit {code}): {detail}"
+                                )
+                            finished = True
+                            self.tell(
+                                f"Assembly {task} finished; downloading the binary"
+                            )
+                    if finished:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        download.unlink(missing_ok=True)
+                        code, text = self.request(
+                            "-g",
+                            task,
+                            "-r",
+                            "out.ptptb",
+                            "-q",
+                            "-o",
+                            download,
+                            timeout=min(TIMEOUT, remaining),
+                        )
+                        if code == 0 and download.is_file() and download.stat().st_size:
+                            download.replace(result)
+                            return result
+                        failure = text.strip() or "RemoteTasks did not return a binary"
+                except (ConnectionError, TimeoutError) as error:
+                    failure = str(error)
+                time.sleep(min(POLL, max(0, deadline - time.monotonic())))
+        detail = f": {failure}" if failure else ""
+        stage = "downloading the binary" if finished else "waiting for assembly"
+        raise TimeoutError(f"Assembly {task} timed out while {stage}{detail}")
 
     def run(self, binary, debug=False, input_file=None, *, gdb_compat=False):
         binary = binary.resolve(strict=True)
