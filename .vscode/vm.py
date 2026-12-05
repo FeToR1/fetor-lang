@@ -1,10 +1,12 @@
 """Assemble, run or debug Fetor VM programs through RemoteTasks (Python 3.10+)."""
 
 import argparse
+import codecs
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -115,11 +117,26 @@ class Remote:
         (OUT / "last-run-stderr.txt").write_text(text, "utf-8")
         return text.strip()
 
-    def assemble(self, listing):
+    def assemble(self, listing, libraries=()):
         listing = listing.resolve(strict=True)
         if listing.suffix != ".asm":
             raise RuntimeError("Open an .asm file before starting the VM")
-        self.tell("Assembling " + listing.name)
+        paths = {listing: None}
+        with listing.open("rb") as source:
+            for index, line in enumerate(source):
+                if index == 0:
+                    line = line.removeprefix(codecs.BOM_UTF8)
+                prefix = b"; fetor-library "
+                if not line.startswith(prefix):
+                    break
+                (name,) = shlex.split(line.removeprefix(prefix).decode("utf-8"))
+                paths[(listing.parent / name).resolve(strict=True)] = None
+        for library in libraries:
+            paths[library.resolve(strict=True)] = None
+        for path in paths:
+            if path.suffix.lower() != ".asm" or not path.is_file() or "," in str(path):
+                raise RuntimeError(f"Invalid ASM listing path: {path}")
+        self.tell("Assembling " + ", ".join(path.name for path in paths))
         code, text = self.request(
             "-w",
             "-id",
@@ -133,7 +150,7 @@ class Remote:
             "archName",
             "Fetor",
             "asmListing",
-            listing,
+            ",".join(map(str, paths)),
             timeout=ASSEMBLY,
         )
         task = re.search(GUID, text)
@@ -275,6 +292,13 @@ def main(argv=None):
     parser.add_argument("action", choices=("assemble", "run", "debug"))
     parser.add_argument("file", nargs="?", type=Path)
     parser.add_argument("--input", type=Path, help="Read program input from a file")
+    parser.add_argument(
+        "--library",
+        type=Path,
+        action="append",
+        default=[],
+        help="Add an ASM listing when assembling",
+    )
     args, extra = parser.parse_known_args(argv)
     if extra and args.action != "debug":
         parser.error("unrecognized arguments: " + " ".join(extra))
@@ -294,7 +318,9 @@ def main(argv=None):
             file = Path(str(file).removesuffix(" --interpreter=mi"))
             gdb_compat = True
         if args.action == "assemble" or file.suffix == ".asm":
-            file = remote.assemble(file)
+            file = remote.assemble(file, args.library)
+        elif args.library:
+            parser.error("--library requires an ASM listing")
         if args.action != "assemble":
             remote.run(
                 file,
