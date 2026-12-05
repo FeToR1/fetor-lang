@@ -16,7 +16,13 @@
             "include": "#function-declarations"
         },
         {
-            "include": "#type-annotations"
+            "include": "#class-declarations"
+        },
+        {
+            "include": "#named-types"
+        },
+        {
+            "include": "#members"
         },
         {
             "include": "#keywords"
@@ -93,40 +99,147 @@
                 }
             }
         },
-        "type-annotations": {
-            "match": "\\b(as)\\b[ \\t]+([a-zA-Z_][a-zA-Z_0-9]*)",
-            "captures": {
+        "class-declarations": {
+            "begin": "\\b(class)\\b[ \\t]+([a-zA-Z_][a-zA-Z_0-9]*)",
+            "beginCaptures": {
+                "1": {
+                    "name": "keyword.declaration.fetor"
+                },
+                "2": {
+                    "name": "entity.name.type.class.fetor"
+                }
+            },
+            "end": "(?![ \\t]*<)",
+            "patterns": [
+                {
+                    "name": "meta.type.parameters.fetor",
+                    "begin": "[ \\t]*(<)",
+                    "beginCaptures": {
+                        "1": {
+                            "name": "punctuation.definition.typeparameters.begin.fetor"
+                        }
+                    },
+                    "end": "(>)|(?=$)",
+                    "endCaptures": {
+                        "1": {
+                            "name": "punctuation.definition.typeparameters.end.fetor"
+                        }
+                    },
+                    "patterns": [
+                        {
+                            "name": "entity.name.type.parameter.fetor",
+                            "match": "\\b[a-zA-Z_][a-zA-Z_0-9]*\\b"
+                        },
+                        {
+                            "include": "#punctuation"
+                        }
+                    ]
+                }
+            ]
+        },
+        "named-types": {
+            "begin": "\\b(as|extends|new)\\b[ \\t]+([a-zA-Z_][a-zA-Z_0-9]*)",
+            "beginCaptures": {
                 "1": {
                     "name": "keyword.other.fetor"
                 },
                 "2": {
-                    "name": "storage.type.fetor"
+                    "patterns": [
+                        {
+                            "include": "#type-names"
+                        }
+                    ]
+                }
+            },
+            "end": "(?![ \\t]*<)",
+            "patterns": [
+                {
+                    "include": "#type-arguments"
+                }
+            ]
+        },
+        "type-arguments": {
+            "name": "meta.type.arguments.fetor",
+            "begin": "[ \\t]*(<)",
+            "beginCaptures": {
+                "1": {
+                    "name": "punctuation.definition.typeparameters.begin.fetor"
+                }
+            },
+            "end": "(>)|(?=;|\\b(?:end|function|constructor|dim)\\b)",
+            "endCaptures": {
+                "1": {
+                    "name": "punctuation.definition.typeparameters.end.fetor"
+                }
+            },
+            "patterns": [
+                {
+                    "include": "#comments"
+                },
+                {
+                    "include": "#type-arguments"
+                },
+                {
+                    "include": "#type-names"
+                },
+                {
+                    "include": "#punctuation"
+                }
+            ]
+        },
+        "members": {
+            "match": "(\\.)[ \\t]*([a-zA-Z_][a-zA-Z_0-9]*)(?![a-zA-Z_0-9]|[ \\t]*\\()",
+            "captures": {
+                "1": {
+                    "name": "punctuation.accessor.fetor"
+                },
+                "2": {
+                    "name": "variable.other.member.fetor"
                 }
             }
         },
         "keywords": {
             "patterns": [
                 {
+                    "name": "keyword.declaration.fetor",
+                    "match": "\\b(?:dim|class)\\b"
+                },
+                {
                     "name": "keyword.control.fetor",
                     "match": "\\b(?:end|if|then|else|elif|while|wend|do|loop|until|break)\\b"
                 },
                 {
                     "name": "storage.type.function.fetor",
-                    "match": "\\bfunction\\b"
+                    "match": "\\b(?:function|constructor)\\b"
                 },
                 {
                     "name": "storage.modifier.fetor",
-                    "match": "\\bdim\\b"
+                    "match": "\\b(?:public|private)\\b"
                 },
                 {
                     "name": "keyword.other.fetor",
-                    "match": "\\b(?:as|declare|lib|alias)\\b"
+                    "match": "\\b(?:as|declare|lib|alias|extends|new|base)\\b"
+                },
+                {
+                    "name": "variable.language.fetor",
+                    "match": "\\bself\\b"
                 }
             ]
         },
         "types": {
             "name": "storage.type.fetor",
             "match": "\\b(?:bool|byte|int|uint|long|ulong|char|string|InputLine|PrintArg)\\b"
+        },
+        "type-names": {
+            "patterns": [
+                {
+                    "include": "#types"
+                },
+                {
+                    "name": "entity.name.type.fetor",
+                    "match": "\\b[a-zA-Z_][a-zA-Z_0-9]*\\b"
+                }
+            ]
         },
         "constants": {
             "name": "constant.language.boolean.fetor",
@@ -154,6 +267,10 @@
         },
         "punctuation": {
             "patterns": [
+                {
+                    "name": "punctuation.accessor.fetor",
+                    "match": "\\."
+                },
                 {
                     "name": "punctuation.section.parens.begin.fetor",
                     "match": "\\("
