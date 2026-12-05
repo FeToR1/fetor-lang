@@ -19,7 +19,9 @@ enum class TypeKind {
     Long,
     ULong,
     Char,
-    String
+    String,
+    InputLine,
+    PrintArg
 };
 
 inline const char* spelling(TypeKind kind) {
@@ -42,6 +44,10 @@ inline const char* spelling(TypeKind kind) {
             return "char";
         case TypeKind::String:
             return "string";
+        case TypeKind::InputLine:
+            return "InputLine";
+        case TypeKind::PrintArg:
+            return "PrintArg";
     }
     throw std::logic_error("Unexpected builtin type");
 }
@@ -58,9 +64,13 @@ class Type {
     std::vector<std::size_t> arrayRanks;  // int()(,) has ranks {1, 2}.
 
     bool isArray() const { return !arrayRanks.empty(); }
+    bool isInputLine() const { return isScalar(TypeKind::InputLine); }
+    bool isPrintArg() const { return isScalar(TypeKind::PrintArg); }
     bool isBuiltinScalar() const {
         const auto* builtin = std::get_if<TypeKind>(&base_);
-        return !isArray() && builtin && *builtin != TypeKind::Undefined;
+        return !isArray() && builtin && *builtin != TypeKind::Undefined &&
+               *builtin != TypeKind::InputLine &&
+               *builtin != TypeKind::PrintArg;
     }
     bool isScalar(TypeKind expected) const {
         const auto* builtin = std::get_if<TypeKind>(&base_);

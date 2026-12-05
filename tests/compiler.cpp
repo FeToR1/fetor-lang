@@ -10,7 +10,10 @@ using namespace fetor::test;
 
 AnalysisResult analyzeSource(const std::string& source) {
     std::vector<SourceFile> files;
-    files.push_back(parseSource("test.fed", source));
+    files.push_back(parseSource(
+        "test.fed",
+        source + "\ndeclare function print(value as PrintArg, newline as bool "
+                 "= true) as int lib \"libfed.asm\""));
     return analyze(std::move(files));
 }
 
@@ -72,6 +75,47 @@ std::size_t codeSize(const vm::Program& program) {
     return bytes;
 }
 
+void checkExternalCalls() {
+    const auto source = analyzeSource(R"(
+declare function read() as InputLine lib "libfed.asm" alias "input"
+declare function echo(value as PrintArg, newline as bool = true) as int lib "libfed.asm" alias "print"
+declare function helper(value as int = 3) as int lib "other.asm"
+function main() as int
+    dim small as byte
+    small = read();
+    echo(small);
+    helper()
+end function
+)");
+    const auto program = compile(source, true);
+    const auto assembly = listing(program);
+    require(program.libraries.size() == 2 &&
+                assembly.find("    call input\n") != std::string::npos &&
+                assembly.find("    parsebyte ") != std::string::npos &&
+                assembly.find("    call print\n    drop 24\n") !=
+                    std::string::npos &&
+                assembly.find("    call helper\n    drop 8\n") !=
+                    std::string::npos &&
+                assembly.find("\ninput:") == std::string::npos,
+            "External calls must use their symbols, defaults and ABI without "
+            "emitting bodies");
+
+    const auto ambiguous = analyzeSource(
+        "declare function read() as InputLine lib \"libfed.asm\"\n"
+        "function main() as int print(read()); 0 end function");
+    require(ambiguous.errors.size() == 1 &&
+                ambiguous.errors.front().message.find("typed context") !=
+                    std::string::npos,
+            "Reading without a scalar context must be diagnosed");
+
+    const auto collision = analyzeSource(
+        "declare function f() as int lib \"other.asm\" alias \"start\"\n"
+        "function main() as int f() end function");
+    const auto rejected = generate(collision);
+    require(std::holds_alternative<std::vector<AnalysisError>>(rejected),
+            "An import must not resolve to a generated label");
+}
+
 void checkCodegen() {
     const auto repl =
         analyzeExamples({"examples/main.fed", "examples/fibonacci.fed"});
@@ -80,7 +124,7 @@ void checkCodegen() {
     const auto assembly = listing(optimized);
     for (const auto* text :
          {"    call repl_entry", "    call fib_entry",
-          "    call fibOnArrays_entry", "    readline", "    parsei32",
+          "    call fibOnArrays_entry", "    call input", "    parsei32",
           "    allocarray", "[section name=fetor_debug]"})
         require(assembly.find(text) != std::string::npos,
                 std::string("REPL listing lost ") + text);
@@ -134,6 +178,7 @@ void checkCodegen() {
 int main() {
     try {
         checkLanguage();
+        checkExternalCalls();
         checkCodegen();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

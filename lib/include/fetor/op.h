@@ -21,7 +21,6 @@ struct LocalBinding {
 struct LiteralOp {
     std::string spelling;
 };
-struct InputOp {};
 struct ConvertOp {
     OpPtr value;
 };
@@ -49,9 +48,8 @@ struct CallOp {
 };
 
 struct Op {
-    using Data =
-        std::variant<LocalBinding, LiteralOp, InputOp, ConvertOp, ArrayOp,
-                     UnaryOp, ChainOp, IndexOp, AssignOp, CallOp>;
+    using Data = std::variant<LocalBinding, LiteralOp, ConvertOp, ArrayOp,
+                              UnaryOp, ChainOp, IndexOp, AssignOp, CallOp>;
 
     Op(SourceLocation location, Type type, Data data)
         : location(location), type(std::move(type)), data(std::move(data)) {}
@@ -71,8 +69,6 @@ template <typename Action>
 void forEachOperand(const LocalBinding&, Action) {}
 template <typename Action>
 void forEachOperand(const LiteralOp&, Action) {}
-template <typename Action>
-void forEachOperand(const InputOp&, Action) {}
 template <typename Action>
 void forEachOperand(const ConvertOp& conversion, Action action) {
     action(*conversion.value);

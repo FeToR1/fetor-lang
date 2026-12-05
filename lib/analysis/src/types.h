@@ -16,9 +16,13 @@ struct ExpressionInfo {
     };
     struct Index {};
     struct ArrayCreation {};
+    struct Call {
+        const Function* signature;
+    };
 
     Type type;
-    std::variant<RValue, Variable, Index, ArrayCreation> category = RValue{};
+    std::variant<RValue, Variable, Index, ArrayCreation, Call> category =
+        RValue{};
     bool assignable() const {
         return std::holds_alternative<Variable>(category) ||
                std::holds_alternative<Index>(category);

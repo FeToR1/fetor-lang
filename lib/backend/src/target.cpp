@@ -71,13 +71,16 @@ vm::IntegerFormat integerFormat(const Type& type) {
     throw std::logic_error("Expected an integer narrower than 64 bits");
 }
 
-vm::OutputFormat outputFormat(const Type& type) {
-    using F = vm::OutputFormat;
-    if (type.isSignedInteger()) return F::Signed;
-    if (type.isScalar(TypeKind::Bool)) return F::Boolean;
-    if (type.isScalar(TypeKind::Char)) return F::Character;
-    if (type.isScalar(TypeKind::String)) return F::Text;
-    return F::Unsigned;
+std::uint64_t printDescriptor(Type type) {
+    // Shared with vm/libfed.asm: one byte for scalar format, then array depth.
+    const std::uint64_t depth = type.arrayRanks.size();
+    type.arrayRanks.clear();
+    std::uint64_t format = 2;  // Unsigned integer
+    if (type.isSignedInteger()) format = 1;
+    if (type.isScalar(TypeKind::Bool)) format = 3;
+    if (type.isScalar(TypeKind::Char)) format = 4;
+    if (type.isScalar(TypeKind::String)) format = 5;
+    return (depth << 8) | format;
 }
 
 vm::Comparison comparison(BinaryOperator operation, const Type& type) {

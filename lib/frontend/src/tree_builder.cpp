@@ -135,6 +135,8 @@ Type buildType(Parser::TypeRefContext* context) {
     Type result = dynamic_cast<Parser::BuiltinTypeRefContext*>(context)
                       ? Type{typeKindOf(context->getStart())}
                       : Type{context->getText()};
+    if (result == Type{"InputLine"}) result = Type{TypeKind::InputLine};
+    if (result == Type{"PrintArg"}) result = Type{TypeKind::PrintArg};
     result.arrayRanks.assign(ranks.rbegin(), ranks.rend());
     return result;
 }
@@ -143,7 +145,6 @@ ExprPtr buildExpression(Context* context) {
     if (auto* primary = dynamic_cast<Parser::PrimaryExprContext*>(context)) {
         if (primary->expr()) return buildExpression(primary->expr());
         auto* token = primary->getStart();
-        if (primary->INPUT()) return makeExpression(token, InputExpr{});
         if (primary->IDENTIFIER())
             return makeExpression(token, NameExpr{token->getText()});
         return makeExpression(token,
@@ -205,13 +206,6 @@ Block buildBlock(Parser::BlockContext* context) {
 }
 
 std::unique_ptr<Node> buildStatement(Parser::StatementContext* context) {
-    if (auto* print = context->printStatement()) {
-        auto result = makeNode<Print>(print);
-        result->value = buildExpression(print->expr(0));
-        if (print->expr().size() == 2)
-            result->newline = buildExpression(print->expr(1));
-        return result;
-    }
     if (auto* expression = context->expressionStatement())
         return buildExpression(expression->expr());
     if (auto* declaration = context->varStatement()) {
@@ -265,10 +259,24 @@ std::unique_ptr<Function> buildFunction(Parser::SourceItemContext* context) {
     result->returnType = buildType(signature->typeRef());
     if (signature->argList()) {
         for (auto* parameter : signature->argList()->argDef()) {
+            std::optional<LiteralExpr> defaultValue;
+            if (auto* literal = parameter->literal())
+                defaultValue = LiteralExpr{typeKindOf(literal->getStart()),
+                                           literal->getText()};
             result->parameters.push_back({parameter->IDENTIFIER()->getText(),
                                           buildType(parameter->typeRef()),
-                                          locationOf(parameter->getStart())});
+                                          locationOf(parameter->getStart()),
+                                          std::move(defaultValue)});
         }
+    }
+    if (context->DECLARE()) {
+        const auto unquote = [](auto* token) {
+            const auto text = token->getSymbol()->getText();
+            return text.substr(1, text.size() - 2);
+        };
+        result->external = ExternalFunction{
+            unquote(context->STRING_LIT(0)),
+            context->ALIAS() ? unquote(context->STRING_LIT(1)) : result->name};
     }
     if (auto* body = context->functionBody()) {
         result->body = std::make_unique<Block>(buildBlock(body->block()));

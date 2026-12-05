@@ -38,12 +38,9 @@ std::uint32_t instructionSize(const InstructionData& instruction) {
                                  [](const BitNot64&) { return 10u; },
                                  [](const ConvertInteger&) { return 10u; },
                                  [](const CheckShift32&) { return 6u; },
-                                 [](const ReadLine&) { return 1u; },
                                  [](const ParseInput&) { return 6u; },
-                                 [](const Output&) { return 6u; },
                                  [](const AllocateArray&) { return 10u; },
                                  [](const ArrayAddress&) { return 14u; },
-                                 [](const ArrayLength&) { return 14u; },
                                  [](const Halt&) { return 1u; }},
                       instruction);
 }

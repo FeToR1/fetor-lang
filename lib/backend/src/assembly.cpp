@@ -96,24 +96,6 @@ const char* mnemonic(Comparison comparison) {
     throw std::logic_error("Unexpected comparison");
 }
 
-const char* mnemonic(OutputFormat format) {
-    switch (format) {
-        case OutputFormat::Byte:
-            return "out8";
-        case OutputFormat::Signed:
-            return "outi64";
-        case OutputFormat::Unsigned:
-            return "outu64";
-        case OutputFormat::Boolean:
-            return "outbool";
-        case OutputFormat::Character:
-            return "outchar";
-        case OutputFormat::Text:
-            return "outtext";
-    }
-    throw std::logic_error("Unexpected output format");
-}
-
 struct AssemblyWriter {
     std::ostream& output;
 
@@ -227,28 +209,14 @@ struct AssemblyWriter {
         output << mnemonic(instruction.format) << ' ';
         operand(instruction.target);
     }
-    void operator()(const ReadLine&) const { output << "readline"; }
-    void operator()(const Output& instruction) const {
-        output << mnemonic(instruction.format) << ' ';
-        operand(instruction.value);
-    }
     void operator()(const AllocateArray& instruction) const {
         output << "allocarray ";
         operand(instruction.target);
         output << ", " << instruction.rank;
     }
-    void arrayQuery(const char* name, FrameSlot target, const Operand& array,
-                    std::uint32_t argument) const {
-        copy(name, target, array);
-        output << ", " << argument;
-    }
     void operator()(const ArrayAddress& instruction) const {
-        arrayQuery("arrayaddr", instruction.target, instruction.array,
-                   instruction.rank);
-    }
-    void operator()(const ArrayLength& instruction) const {
-        arrayQuery("arraylen", instruction.target, instruction.array,
-                   instruction.dimension);
+        copy("arrayaddr", instruction.target, instruction.array);
+        output << ", " << instruction.rank;
     }
     void operator()(const Halt&) const { output << "hlt"; }
 };

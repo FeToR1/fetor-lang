@@ -1,5 +1,6 @@
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <set>
 #include <sstream>
@@ -102,6 +103,21 @@ ParsedFiles readFiles(const std::vector<fs::path>& paths) {
         }
     }
     return result;
+}
+
+std::set<fs::path> resolveLibraries(const fetor::vm::Program& program) {
+    std::set<fs::path> libraries;
+    for (const auto& library : program.libraries) {
+        const auto path = fs::path(library.origin.sourceName).parent_path() /
+                          fs::u8path(library.path);
+        if (!fs::is_regular_file(path))
+            throw std::runtime_error(
+                library.origin.sourceName + ':' +
+                std::to_string(library.origin.location.line) +
+                ": Cannot find ASM library " + path.string());
+        libraries.insert(fs::canonical(path));
+    }
+    return libraries;
 }
 
 void printErrors(const std::vector<fetor::AnalysisError>& errors) {
@@ -228,10 +244,22 @@ int main(int argc, char* argv[]) {
             const auto generated = fetor::generate(analysis, options.optimize);
             if (const auto* program =
                     std::get_if<fetor::vm::Program>(&generated)) {
-                writeOutput(options.assemblyFile, outputs,
-                            [&](std::ostream& output) {
-                                fetor::vm::writeAssembly(*program, output);
-                            });
+                const auto libraries = resolveLibraries(*program);
+                outputs.insert(libraries.begin(), libraries.end());
+                const auto directory =
+                    fs::absolute(options.assemblyFile).parent_path();
+                writeOutput(
+                    options.assemblyFile, outputs, [&](std::ostream& output) {
+                        for (const auto& path : libraries) {
+                            auto relative = path.lexically_relative(directory);
+                            output << "; fetor-library "
+                                   << std::quoted(
+                                          (relative.empty() ? path : relative)
+                                              .generic_u8string())
+                                   << '\n';
+                        }
+                        fetor::vm::writeAssembly(*program, output);
+                    });
             } else {
                 printErrors(
                     std::get<std::vector<fetor::AnalysisError>>(generated));

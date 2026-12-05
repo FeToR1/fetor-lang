@@ -51,7 +51,6 @@ struct LowerExpression {
     Op::Data operator()(const LiteralExpr& literal) const {
         return LiteralOp{literal.spelling};
     }
-    Op::Data operator()(const InputExpr&) const { return InputOp{}; }
     Op::Data operator()(const UnaryExpr& unary) const {
         auto operand = ops.build(*unary.operand);
         if (operand->type.isIntegerScalar())
@@ -78,8 +77,17 @@ struct LowerExpression {
             return ArrayOp{std::move(arguments)};
         if (std::holds_alternative<ExpressionInfo::Index>(info.category))
             return IndexOp{ops.build(*apply.base), std::move(arguments)};
-        return CallOp{std::get<NameExpr>(apply.base->data).name,
-                      std::move(arguments)};
+        const auto& function =
+            *std::get<ExpressionInfo::Call>(info.category).signature;
+        for (auto i = arguments.size(); i < function.parameters.size(); ++i) {
+            const auto& parameter = function.parameters[i];
+            const auto& literal = *parameter.defaultValue;
+            arguments.push_back(
+                convert(std::make_unique<Op>(location, Type{literal.type},
+                                             LiteralOp{literal.spelling}),
+                        parameter.type));
+        }
+        return CallOp{function.name, std::move(arguments)};
     }
 };
 
@@ -88,7 +96,11 @@ struct LowerExpression {
 OpPtr OpBuilder::build(const Expression& expression) const {
     const auto& info = types_.expressions.at(&expression);
     auto result = std::make_unique<Op>(
-        expression.location, info.type,
+        expression.location,
+        std::holds_alternative<ExpressionInfo::Call>(info.category)
+            ? std::get<ExpressionInfo::Call>(info.category)
+                  .signature->returnType
+            : info.type,
         std::visit(LowerExpression{*this, info, expression.location},
                    expression.data));
     if (const auto conversion = types_.conversions.find(&expression);

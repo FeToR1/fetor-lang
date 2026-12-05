@@ -41,9 +41,16 @@ std::string functionText(const Function& function) {
         if (i) label += ", ";
         const auto& parameter = function.parameters[i];
         label += parameter.name + " as " + parameter.type.toString();
+        if (parameter.defaultValue)
+            label += " = " + parameter.defaultValue->spelling;
     }
     label += ')';
     label += " as " + function.returnType.toString();
+    if (function.external) {
+        label += " lib " + function.external->library;
+        if (function.external->symbol != function.name)
+            label += " alias " + function.external->symbol;
+    }
     return label;
 }
 
@@ -55,8 +62,6 @@ std::string label(const LiteralExpr& literal) {
 std::string label(const LiteralOp& literal) {
     return "literal: " + literal.spelling;
 }
-std::string label(const InputExpr&) { return "input"; }
-std::string label(const InputOp&) { return "input"; }
 std::string label(const ConvertOp&) { return "convert"; }
 std::string label(const ArrayOp&) { return "array"; }
 std::string label(const AssignExpr&) { return "operator: ="; }
@@ -90,13 +95,6 @@ class DotWriter : public Visitor {
     }
 
     std::size_t write(const OpPtr& operation) { return write(*operation); }
-
-    std::size_t write(const PrintValue& print) {
-        const auto id = node("print");
-        edge(id, write(print.value), "value");
-        if (print.newline) edge(id, write(print.newline), "newline");
-        return id;
-    }
 
     std::size_t write(const LocalDeclaration& declaration) {
         const auto id = node("declare as " + declaration.type.toString());
@@ -153,12 +151,6 @@ class DotWriter : public Visitor {
         edge(id, *result.value, "value");
     }
 
-    void visit(const Print& print) override {
-        const auto id = node("print");
-        edge(id, *print.value, "value");
-        if (print.newline) edge(id, *print.newline, "newline");
-    }
-
     void visit(const Expression& expression) override {
         const auto id = node(std::visit(
             [](const auto& data) { return label(data); }, expression.data));
@@ -202,7 +194,6 @@ class DotWriter : public Visitor {
 
     void children(std::size_t, const LocalBinding&, const Type&) {}
     void children(std::size_t, const LiteralOp&, const Type&) {}
-    void children(std::size_t, const InputOp&, const Type&) {}
     void children(std::size_t id, const ConvertOp& conversion, const Type&) {
         operand(id, *conversion.value, "value");
     }

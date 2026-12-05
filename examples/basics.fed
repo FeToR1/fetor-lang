@@ -68,3 +68,5 @@ function scopeDemo(flag as bool) as int
     end if
     value
 end function
+
+declare function print(value as PrintArg, newline as bool = true) as int lib "../vm/libfed.asm"

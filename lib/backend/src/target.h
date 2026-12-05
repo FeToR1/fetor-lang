@@ -13,7 +13,7 @@ vm::ConstantValue literalValue(const Op& operation, const std::string& source);
 std::optional<bool> booleanLiteral(const Op& operation);
 vm::InputFormat inputFormat(const Type& type);
 vm::IntegerFormat integerFormat(const Type& type);
-vm::OutputFormat outputFormat(const Type& type);
+std::uint64_t printDescriptor(Type type);
 vm::Comparison comparison(BinaryOperator operation, const Type& type);
 vm::Arithmetic arithmetic(BinaryOperator operation, const Type& type);
 

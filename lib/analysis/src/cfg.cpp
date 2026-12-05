@@ -72,13 +72,6 @@ class CFGBuilder : public Visitor {
         next_ = addBlock(Return{ops_.build(*result.value)}, &result);
     }
 
-    void visit(const Print& print) override {
-        append(PrintValue{ops_.build(*print.value),
-                          print.newline ? ops_.build(*print.newline) : nullptr,
-                          print.location},
-               &print);
-    }
-
     void visit(const If& branch) override {
         const auto afterBlock = next_;
         const auto thenBlock = build(branch.thenBody, afterBlock);

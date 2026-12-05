@@ -1,7 +1,9 @@
 #include "types.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 namespace fetor::detail {
@@ -13,17 +15,46 @@ using Checked = std::optional<Value>;
 struct FunctionSymbol {
     const Function* signature;
     const Function* definition;
+    const std::string* source;
     bool invalid = false;
 };
 using Functions = std::unordered_map<std::string, FunctionSymbol>;
 
-bool sameSignature(const Function& left, const Function& right) {
+bool sameSignature(const FunctionSymbol& symbol, const Function& right,
+                   const std::string& rightSource) {
+    const auto& left = *symbol.signature;
     if (left.returnType != right.returnType ||
         left.parameters.size() != right.parameters.size())
         return false;
-    for (std::size_t i = 0; i < left.parameters.size(); ++i)
-        if (left.parameters[i].type != right.parameters[i].type) return false;
+    if (left.external.has_value() != right.external.has_value()) return false;
+    if (left.external) {
+        const auto libraryPath = [](const std::string& source,
+                                    const std::string& library) {
+            return (std::filesystem::u8path(source).parent_path() /
+                    std::filesystem::u8path(library))
+                .lexically_normal();
+        };
+        if (left.external->symbol != right.external->symbol ||
+            libraryPath(*symbol.source, left.external->library) !=
+                libraryPath(rightSource, right.external->library))
+            return false;
+    }
+    for (std::size_t i = 0; i < left.parameters.size(); ++i) {
+        const auto& a = left.parameters[i];
+        const auto& b = right.parameters[i];
+        if (a.type != b.type ||
+            a.defaultValue.has_value() != b.defaultValue.has_value())
+            return false;
+        if (a.defaultValue &&
+            a.defaultValue->spelling != b.defaultValue->spelling)
+            return false;
+    }
     return true;
+}
+
+bool isLibraryType(Type type) {
+    type.arrayRanks.clear();
+    return type.isInputLine() || type.isPrintArg();
 }
 
 std::optional<Type> binaryType(BinaryOperator op, const Type& left,
@@ -118,20 +149,10 @@ class TypeChecker : public Visitor {
                function_.returnType, "function result");
     }
     void visit(const Expression& expression) override { infer(expression); }
-    void visit(const Print& print) override {
-        const auto value = infer(*print.value);
-        auto element = value ? value->type : Type{};
-        while (element.isArray()) element = element.elementType();
-        if (value && value->type != Type{} && !element.isBuiltinScalar())
-            error(*print.value, "Printing is not yet supported for " +
-                                    value->type.toString());
-        if (print.newline) {
-            const Type boolean{TypeKind::Bool};
-            expect(*print.newline, infer(*print.newline, &boolean), boolean,
-                   "print newline argument");
-        }
-    }
     void visit(const Declaration& declaration) override {
+        if (isLibraryType(declaration.type))
+            errors_.push_back({sourceName_, declaration.location,
+                               "Library ABI types cannot be local variables"});
         auto& bindings = declarations_[&declaration];
         for (const auto& name : declaration.names) {
             const auto id = nextLocalId_++;
@@ -163,7 +184,7 @@ class TypeChecker : public Visitor {
     std::unordered_map<std::string, std::vector<Binding>> locals_;
     std::vector<std::vector<std::string>> scopeNames_;
     LocalId nextLocalId_ = 0;
-    std::unordered_map<const Expression*, const char*> contextual_;
+    std::unordered_map<const Expression*, std::string> contextual_;
 
     void checkStatements(const Block& block) {
         for (const auto& statement : block.statements) {
@@ -196,6 +217,14 @@ class TypeChecker : public Visitor {
     }
     void expect(const Expression& expression, const Checked& actual,
                 const Type& expected, const std::string& context) {
+        if (actual && actual->type != Type{} && expected.isPrintArg()) {
+            auto element = actual->type;
+            element.arrayRanks.clear();
+            if (element.isBuiltinScalar()) {
+                conversions_.insert_or_assign(&expression, expected);
+                return;
+            }
+        }
         if (actual && actual->type.isIntegerScalar() &&
             expected.isIntegerScalar()) {
             if (actual->type != expected)
@@ -241,18 +270,6 @@ class TypeChecker : public Visitor {
             return Value{Type{literal.type}};
         error(expression, "Literal type is undefined");
         return std::nullopt;
-    }
-    Checked infer(const InputExpr&, const Expression& expression,
-                  const Type* expected) {
-        if (!expected || *expected == Type{}) {
-            contextual_.emplace(&expression, "input");
-            return Value{};
-        }
-        if (!expected->isBuiltinScalar()) {
-            error(expression, "input() supports only builtin scalar types");
-            return std::nullopt;
-        }
-        return Value{*expected};
     }
     Checked inferArray(const ApplyExpr& array, const Expression& expression,
                        const Type* expected) {
@@ -408,16 +425,28 @@ class TypeChecker : public Visitor {
             }
             const auto& function = *found->second.signature;
             for (std::size_t i = 0; i < apply.arguments.size(); ++i)
-                arguments.push_back(infer(*apply.arguments[i],
-                                          i < function.parameters.size()
-                                              ? &function.parameters[i].type
-                                              : nullptr));
-            if (arguments.size() != function.parameters.size())
-                error(expression,
-                      "Function '" + name->name + "' expects " +
-                          std::to_string(function.parameters.size()) +
-                          " arguments, got " +
-                          std::to_string(arguments.size()));
+                arguments.push_back(
+                    infer(*apply.arguments[i],
+                          i < function.parameters.size() &&
+                                  !function.parameters[i].type.isPrintArg()
+                              ? &function.parameters[i].type
+                              : nullptr));
+            const auto firstOptional = std::find_if(
+                function.parameters.begin(), function.parameters.end(),
+                [](const Parameter& p) { return p.defaultValue.has_value(); });
+            const auto required = static_cast<std::size_t>(
+                firstOptional - function.parameters.begin());
+            if (arguments.size() < required ||
+                arguments.size() > function.parameters.size())
+                error(
+                    expression,
+                    "Function '" + name->name + "' expects " +
+                        std::to_string(required) +
+                        (required == function.parameters.size()
+                             ? ""
+                             : " to " +
+                                   std::to_string(function.parameters.size())) +
+                        " arguments, got " + std::to_string(arguments.size()));
             for (std::size_t i = 0;
                  i < std::min(arguments.size(), function.parameters.size());
                  ++i)
@@ -425,7 +454,19 @@ class TypeChecker : public Visitor {
                        function.parameters[i].type,
                        "argument " + std::to_string(i + 1) + " of '" +
                            name->name + "'");
-            return Value{function.returnType};
+            const Value::Call call{&function};
+            if (!function.returnType.isInputLine())
+                return Value{function.returnType, call};
+            if (!expected || *expected == Type{} || expected->isPrintArg()) {
+                contextual_.emplace(&expression, function.name);
+                return Value{Type{}, call};
+            }
+            if (!expected->isBuiltinScalar()) {
+                error(expression, "InputLine requires a scalar type context");
+                return std::nullopt;
+            }
+            conversions_.insert_or_assign(&expression, *expected);
+            return Value{*expected, call};
         }
         const auto array = infer(base);
         for (const auto& argument : apply.arguments)
@@ -461,9 +502,10 @@ TypeInfo checkTypes(const std::vector<SourceFile>& files,
             const auto [entry, inserted] = functions.emplace(
                 function->name,
                 FunctionSymbol{function.get(),
-                               function->body ? function.get() : nullptr});
+                               function->body ? function.get() : nullptr,
+                               &file.name});
             auto& symbol = entry->second;
-            if (!inserted && !sameSignature(*symbol.signature, *function)) {
+            if (!inserted && !sameSignature(symbol, *function, file.name)) {
                 errors.push_back({file.name, function->location,
                                   "Conflicting declaration of function '" +
                                       function->name + "'"});
@@ -476,14 +518,59 @@ TypeInfo checkTypes(const std::vector<SourceFile>& files,
             } else if (!inserted && function->body) {
                 symbol.definition = function.get();
             }
+            const auto reject = [&](SourceLocation location,
+                                    std::string message) {
+                errors.push_back({file.name, location, std::move(message)});
+                symbol.invalid = true;
+            };
+            if (function->external) {
+                const auto& external = *function->external;
+                constexpr std::string_view letters =
+                    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
+                if (external.symbol.empty() ||
+                    letters.find(external.symbol.front()) ==
+                        std::string_view::npos ||
+                    external.symbol.find_first_not_of(std::string(letters) +
+                                                      "0123456789") !=
+                        std::string::npos)
+                    reject(function->location, "Invalid external ASM symbol");
+                if (external.library.empty() ||
+                    external.library.find_first_of("\r\n,") !=
+                        std::string::npos ||
+                    external.library.find('\0') != std::string::npos)
+                    reject(function->location, "Invalid ASM library path");
+            }
+            if (isLibraryType(function->returnType) &&
+                !(function->external && function->returnType.isInputLine()))
+                reject(function->location,
+                       "InputLine is only allowed as an external result");
             std::unordered_set<std::string> parameters;
-            for (const auto& parameter : function->parameters)
+            bool optional = false;
+            for (const auto& parameter : function->parameters) {
+                if (isLibraryType(parameter.type) &&
+                    !(function->external && parameter.type.isPrintArg()))
+                    reject(parameter.location,
+                           "PrintArg is only allowed as an external parameter");
+                if (parameter.defaultValue) {
+                    optional = true;
+                    const Type actual{parameter.defaultValue->type};
+                    if (actual != parameter.type &&
+                        !(actual.isIntegerScalar() &&
+                          parameter.type.isIntegerScalar()))
+                        reject(parameter.location,
+                               "Default value must match the parameter type");
+                } else if (optional) {
+                    reject(
+                        parameter.location,
+                        "A required parameter cannot follow a default value");
+                }
                 if (!parameters.insert(parameter.name).second) {
                     errors.push_back(
                         {file.name, parameter.location,
                          "Duplicate parameter name '" + parameter.name + "'"});
                     symbol.invalid = true;
                 }
+            }
         }
     }
     for (const auto& file : files) {

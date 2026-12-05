@@ -23,10 +23,6 @@ std::optional<SourceLocation> expressionLocation(const BasicBlock& block) {
                 [](const OpPtr& operation) -> std::optional<SourceLocation> {
                     return operation->location;
                 },
-                [](const PrintValue& print) -> std::optional<SourceLocation> {
-                    return print.location.line ? print.location
-                                               : print.value->location;
-                },
             },
             execution->statement);
     if (const auto* branch = std::get_if<Branch>(&block.terminator))
@@ -39,7 +35,16 @@ std::optional<SourceLocation> expressionLocation(const BasicBlock& block) {
 class Lowerer {
    public:
     Lowerer(const AnalysisResult& analysis, const FunctionCFG& main)
-        : analysis_(analysis), graph_(&main), functions_{&main} {}
+        : analysis_(analysis), graph_(&main), functions_{&main} {
+        for (const auto& file : analysis.files)
+            if (file.tree)
+                for (const auto& function : file.tree->functions)
+                    if (function->external)
+                        imports_.emplace(
+                            function->name,
+                            Import{*function->external,
+                                   {file.name, function->location}});
+    }
 
     vm::Program build() {
         const auto& function = *graph_->function;
@@ -56,6 +61,14 @@ class Lowerer {
             buildFunction();
         }
         program_.data.push_back({"memory", vm::bankSize});
+        for (const auto& fragment : program_.code)
+            checkImportCollision(fragment.name);
+        for (const auto& constant : program_.constants) {
+            checkImportCollision(constant.name);
+            if (std::holds_alternative<std::string>(constant.value))
+                checkImportCollision(constant.name + "_bytes");
+        }
+        for (const auto& data : program_.data) checkImportCollision(data.name);
         return std::move(program_);
     }
 
@@ -128,6 +141,22 @@ class Lowerer {
     const FunctionCFG* graph_;
     std::vector<const FunctionCFG*>
         functions_;  // Reachable definitions, also the worklist.
+    struct Import {
+        ExternalFunction function;
+        SourceOrigin origin;
+    };
+    std::unordered_map<std::string, Import> imports_;
+    std::unordered_map<std::string, SourceOrigin> externalTargets_;
+
+    void checkImportCollision(const std::string& name) const {
+        const auto found = externalTargets_.find(name);
+        if (found != externalTargets_.end())
+            throw AnalysisError{found->second.sourceName,
+                                found->second.location,
+                                "External symbol '" + name +
+                                    "' conflicts with a generated label"};
+    }
+    std::set<std::pair<std::string, std::string>> libraries_;
     vm::Program program_;
     std::unordered_map<vm::ConstantValue, vm::ConstantRef> constants_;
     std::unordered_map<LocalId, vm::FrameSlot> locals_;
@@ -231,100 +260,6 @@ class Lowerer {
             initialized_.erase(local.id);
     }
     void lower(const OpPtr& operation) { lower(*operation); }
-    void lower(const PrintValue& print) {
-        const auto& operation = *print.value;
-        auto value = lower(operation);
-        const auto flag = print.newline
-                              ? backend::booleanLiteral(*print.newline)
-                              : std::nullopt;
-        std::optional<vm::Operand> newline;
-        if (print.newline && !flag) newline = lower(*print.newline);
-        output(operation.type, std::move(value), operation.location);
-        if (flag && !*flag) return;
-        std::optional<vm::CodeLabel> done;
-        if (newline) {
-            const auto append = freshLabel();
-            done = freshLabel();
-            emit(vm::JumpIfNonzero{*newline, append}, operation.location);
-            emit(vm::Jump{*done}, operation.location);
-            begin(append);
-        }
-        emit(vm::Output{vm::OutputFormat::Byte,
-                        constant(10u, operation.location)},
-             operation.location);
-        if (done) begin(*done);
-    }
-    void output(const Type& type, vm::Operand value, SourceLocation location) {
-        if (!type.isArray()) {
-            emit(vm::Output{backend::outputFormat(type), std::move(value)},
-                 location);
-            return;
-        }
-        const auto present = freshLabel(), done = freshLabel();
-        emit(vm::JumpIfNonzero{value, present}, location);
-        emit(vm::Output{vm::OutputFormat::Text,
-                        constant(std::string("null"), location)},
-             location);
-        emit(vm::Jump{done}, location);
-        begin(present);
-        std::vector<vm::FrameSlot> indices;
-        outputDimensions(type.elementType(), value, type.outerRank(), indices,
-                         location);
-        begin(done);
-    }
-    void outputDimensions(const Type& element, const vm::Operand& array,
-                          std::size_t rank, std::vector<vm::FrameSlot>& indices,
-                          SourceLocation location) {
-        const auto byte = [&](unsigned value) {
-            emit(vm::Output{vm::OutputFormat::Byte, constant(value, location)},
-                 location);
-        };
-        byte('[');
-        const auto length = compute<vm::ArrayLength>(
-            location, array, static_cast<std::uint32_t>(indices.size()));
-        const auto index = temporary(location);
-        emit(vm::Move64{index, constant(0u, location)}, location);
-        const auto loop = freshLabel(), body = freshLabel(),
-                   done = freshLabel();
-        begin(loop);
-        auto condition = compute<vm::Compare64>(
-            location, vm::Comparison::UnsignedLess, index, length);
-        emit(vm::JumpIfNonzero{condition, body}, location);
-        emit(vm::Jump{done}, location);
-        begin(body);
-        const auto separator = freshLabel(), item = freshLabel();
-        emit(vm::JumpIfNonzero{index, separator}, location);
-        emit(vm::Jump{item}, location);
-        begin(separator);
-        byte(',');
-        byte(' ');
-        begin(item);
-        indices.push_back(index);
-        if (indices.size() < rank) {
-            outputDimensions(element, array, rank, indices, location);
-        } else {
-            for (const auto& value : indices) emit(vm::Push64{value}, location);
-            const auto address = temporary(location);
-            emit(vm::ArrayAddress{address, array,
-                                  static_cast<std::uint32_t>(rank)},
-                 location);
-            emit(vm::Drop{static_cast<std::uint32_t>(rank * vm::wordSize)},
-                 location);
-            const auto quote = element.isScalar(TypeKind::String) ? '"'
-                               : element.isScalar(TypeKind::Char) ? '\''
-                                                                  : 0;
-            if (quote) byte(quote);
-            output(element, vm::IndirectSlot{address}, location);
-            if (quote) byte(quote);
-        }
-        indices.pop_back();
-        emit(vm::Arithmetic64{index, vm::Arithmetic::Add, index,
-                              constant(1u, location)},
-             location);
-        emit(vm::Jump{loop}, location);
-        begin(done);
-        byte(']');
-    }
     vm::Operand logical(const ChainOp& chain, SourceLocation location) {
         const auto result = temporary(location);
         const auto done = freshLabel();
@@ -354,7 +289,8 @@ class Lowerer {
         return result;
     }
     vm::Operand lower(const Op& operation) {
-        requireValue(operation.type, operation.location);
+        if (!operation.type.isInputLine())
+            requireValue(operation.type, operation.location);
         return std::visit(
             [&](const auto& node) { return lower(node, operation); },
             operation.data);
@@ -362,11 +298,6 @@ class Lowerer {
     vm::Operand lower(const LiteralOp&, const Op& operation) {
         return constant(backend::literalValue(operation, graph_->sourceName),
                         operation.location);
-    }
-    vm::Operand lower(const InputOp&, const Op& operation) {
-        emit(vm::ReadLine{}, operation.location);
-        return compute<vm::ParseInput>(operation.location,
-                                       backend::inputFormat(operation.type));
     }
     vm::Operand normalize(vm::Operand value, const Type& type,
                           SourceLocation location) {
@@ -377,6 +308,11 @@ class Lowerer {
     vm::Operand lower(const ConvertOp& conversion, const Op& operation) {
         auto value = lower(*conversion.value);
         const auto& from = conversion.value->type;
+        if (from.isInputLine()) {
+            emit(vm::SetRV64{std::move(value)}, operation.location);
+            return compute<vm::ParseInput>(
+                operation.location, backend::inputFormat(operation.type));
+        }
         if (from.integerBits() < operation.type.integerBits() &&
             !from.isSignedInteger())
             return value;
@@ -423,21 +359,42 @@ class Lowerer {
                          [&](const FunctionCFG& candidate) {
                              return candidate.function->name == call.function;
                          });
-        if (definition == analysis_.functions.end())
-            fail(operation.location,
-                 "Function '" + call.function + "' has no definition");
-        if (std::find(functions_.begin(), functions_.end(), &*definition) ==
-            functions_.end())
-            functions_.push_back(&*definition);
-        for (const auto& argument : call.arguments) {
-            auto value = lower(*argument);
-            emit(vm::Push64{std::move(value)}, argument->location);
+        auto target = entryLabel(call.function);
+        if (definition != analysis_.functions.end()) {
+            if (std::find(functions_.begin(), functions_.end(), &*definition) ==
+                functions_.end())
+                functions_.push_back(&*definition);
+        } else {
+            const auto imported = imports_.find(call.function);
+            if (imported == imports_.end())
+                fail(operation.location,
+                     "Function '" + call.function + "' has no definition");
+            const auto& [function, origin] = imported->second;
+            target.name = function.symbol;
+            externalTargets_.emplace(target.name, origin);
+            if (libraries_.emplace(function.library, origin.sourceName).second)
+                program_.libraries.push_back({function.library, origin});
         }
-        emit(vm::Call{entryLabel(call.function)}, operation.location);
-        if (!call.arguments.empty())
-            emit(vm::Drop{static_cast<std::uint32_t>(vm::wordSize *
-                                                     call.arguments.size())},
-                 operation.location);
+        std::uint32_t bytes = 0;
+        for (const auto& argument : call.arguments) {
+            if (argument->type.isPrintArg()) {
+                const auto& value = *std::get<ConvertOp>(argument->data).value;
+                auto operand = lower(value);
+                const auto descriptor = backend::printDescriptor(value.type);
+                emit(vm::Push64{std::move(operand)}, argument->location);
+                emit(vm::Push64{constant(descriptor, argument->location)},
+                     argument->location);
+                bytes += 2 * vm::wordSize;
+            } else {
+                auto value = lower(*argument);
+                emit(vm::Push64{std::move(value)}, argument->location);
+                bytes += vm::wordSize;
+            }
+        }
+        if (bytes > vm::bankSize - vm::frameHeaderSize)
+            fail(operation.location, "Call arguments exceed the Data bank");
+        emit(vm::Call{std::move(target)}, operation.location);
+        if (bytes) emit(vm::Drop{bytes}, operation.location);
         return compute<vm::GetRV64>(operation.location);
     }
     vm::Operand lower(const UnaryOp& unary, const Op& operation) {

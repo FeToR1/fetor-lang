@@ -31,9 +31,6 @@
             "include": "#numbers"
         },
         {
-            "include": "#builtins"
-        },
-        {
             "include": "#operators"
         },
         {
@@ -123,13 +120,13 @@
                 },
                 {
                     "name": "keyword.other.fetor",
-                    "match": "\\bas\\b"
+                    "match": "\\b(?:as|declare|lib|alias)\\b"
                 }
             ]
         },
         "types": {
             "name": "storage.type.fetor",
-            "match": "\\b(?:bool|byte|int|uint|long|ulong|char|string)\\b"
+            "match": "\\b(?:bool|byte|int|uint|long|ulong|char|string|InputLine|PrintArg)\\b"
         },
         "constants": {
             "name": "constant.language.boolean.fetor",
@@ -138,10 +135,6 @@
         "numbers": {
             "name": "constant.numeric.integer.fetor",
             "match": "\\b(?:0[xX][0-9a-fA-F]+|0[bB][01]+|[0-9]+)(?:[uU][lL]?|[lL][uU]?)?\\b"
-        },
-        "builtins": {
-            "name": "support.function.builtin.fetor",
-            "match": "\\b(?:print|input)\\b"
         },
         "applications": {
             "name": "entity.name.function.fetor",

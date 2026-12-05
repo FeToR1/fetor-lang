@@ -6,13 +6,14 @@ grammar FETOR;
 
 program: NEWLINE* (sourceItem NEWLINE*)* EOF;
 
-sourceItem: FUNCTION funcSignature functionBody?;
+sourceItem: FUNCTION funcSignature functionBody?
+          | DECLARE FUNCTION funcSignature LIB STRING_LIT (ALIAS STRING_LIT)?;
 
 funcSignature: IDENTIFIER LPAREN argList? RPAREN AS typeRef;
 
 argList: argDef (',' argDef)*;
 
-argDef: IDENTIFIER AS typeRef;
+argDef: IDENTIFIER AS typeRef (ASSIGN literal)?;
 
 functionBody: block END FUNCTION;
 
@@ -26,7 +27,6 @@ statement
     | whileStatement
     | doStatement
     | breakStatement
-    | printStatement
     | expressionStatement
     ;
 
@@ -36,7 +36,6 @@ ifStatement: IF expr THEN block (ELIF expr THEN block)* (ELSE block)? END IF;
 whileStatement: WHILE expr block WEND;
 doStatement: DO block LOOP (WHILE | UNTIL) expr;
 breakStatement: BREAK;
-printStatement: PRINT LPAREN expr (',' expr)? RPAREN ';';
 expressionStatement: expr ';';
 
 expr: assignmentExpr;
@@ -56,7 +55,7 @@ unaryExpr: (PLUS | MINUS | NOT | BIT_NOT) unaryExpr | postfixExpr;
 // both array and function call : a(0)
 postfixExpr: postfixExpr LPAREN exprList? RPAREN | primaryExpr;
 exprList: expr (',' expr)*;
-primaryExpr: IDENTIFIER | literal | INPUT LPAREN RPAREN | LPAREN expr RPAREN;
+primaryExpr: IDENTIFIER | literal | LPAREN expr RPAREN;
 
 literal: BOOL_LIT | HEX_LIT | BITS_LIT | DEC_LIT | STRING_LIT | CHAR_LIT;
 
@@ -84,8 +83,9 @@ DO: 'do';
 LOOP: 'loop';
 UNTIL: 'until';
 BREAK: 'break';
-PRINT: 'print';
-INPUT: 'input';
+DECLARE: 'declare';
+LIB: 'lib';
+ALIAS: 'alias';
 
 BOOL: 'bool';
 BYTE: 'byte';

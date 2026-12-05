@@ -27,13 +27,7 @@ struct LocalDeclaration {
     std::vector<LocalBinding> variables;
 };
 
-struct PrintValue {
-    OpPtr value;
-    OpPtr newline;            // Omitted means true.
-    SourceLocation location;  // The print keyword, before either expression.
-};
-
-using Statement = std::variant<LocalDeclaration, OpPtr, PrintValue>;
+using Statement = std::variant<LocalDeclaration, OpPtr>;
 
 struct Execute {
     Statement statement;

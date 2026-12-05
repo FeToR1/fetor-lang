@@ -24,7 +24,6 @@ struct If;
 struct Loop;
 struct Break;
 struct Result;
-struct Print;
 struct Expression;
 
 struct Visitor {
@@ -37,7 +36,6 @@ struct Visitor {
     virtual void visit(const Loop&) = 0;
     virtual void visit(const Break&) = 0;
     virtual void visit(const Result&) = 0;
-    virtual void visit(const Print&) = 0;
     virtual void visit(const Expression&) = 0;
 };
 
@@ -57,10 +55,16 @@ struct Visitable : Node {
     }
 };
 
+struct LiteralExpr {
+    TypeKind type;
+    std::string spelling;
+};
+
 struct Parameter {
     std::string name;
     Type type;
     SourceLocation location;
+    std::optional<LiteralExpr> defaultValue;
 };
 
 struct Block : Visitable<Block> {
@@ -90,11 +94,6 @@ struct ChainNode {
 struct NameExpr {
     std::string name;
 };
-struct LiteralExpr {
-    TypeKind type;
-    std::string spelling;
-};
-struct InputExpr {};
 using UnaryExpr = UnaryNode<Expression>;
 using ChainExpr = ChainNode<Expression>;
 struct AssignExpr {
@@ -106,8 +105,8 @@ struct ApplyExpr {
 };
 
 struct Expression : Visitable<Expression> {
-    using Data = std::variant<NameExpr, LiteralExpr, InputExpr, UnaryExpr,
-                              ChainExpr, AssignExpr, ApplyExpr>;
+    using Data = std::variant<NameExpr, LiteralExpr, UnaryExpr, ChainExpr,
+                              AssignExpr, ApplyExpr>;
     Expression(SourceLocation location, Data data)
         : Visitable(location), data(std::move(data)) {}
     Data data;
@@ -117,8 +116,6 @@ template <typename Action>
 void forEachOperand(const NameExpr&, Action) {}
 template <typename Action>
 void forEachOperand(const LiteralExpr&, Action) {}
-template <typename Action>
-void forEachOperand(const InputExpr&, Action) {}
 template <typename T, typename Action>
 void forEachOperand(const UnaryNode<T>& unary, Action action) {
     action(*unary.operand);
@@ -182,11 +179,17 @@ struct Break : Visitable<Break> {
     using Visitable::Visitable;
 };
 
+struct ExternalFunction {
+    std::string library;
+    std::string symbol;
+};
+
 struct Function : Visitable<Function> {
     using Visitable::Visitable;
     std::string name;
     std::vector<Parameter> parameters;
     Type returnType;
+    std::optional<ExternalFunction> external;
     std::unique_ptr<Block> body;  // nullptr means a declaration without a body.
 };
 

@@ -36,3 +36,6 @@ function repl() as int
     wend
     0
 end function
+
+declare function input() as InputLine lib "../vm/libfed.asm"
+declare function print(value as PrintArg, newline as bool = true) as int lib "../vm/libfed.asm"

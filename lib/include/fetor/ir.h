@@ -133,15 +133,9 @@ enum class InputFormat {
     Character,
     Text
 };
-struct ReadLine {};
 struct ParseInput {
     FrameSlot target;
     InputFormat format;
-};
-enum class OutputFormat { Byte, Signed, Unsigned, Boolean, Character, Text };
-struct Output {
-    OutputFormat format;
-    Operand value;
 };
 struct AllocateArray {
     FrameSlot target;
@@ -152,18 +146,12 @@ struct ArrayAddress {
     Operand array;
     std::uint32_t rank;
 };
-struct ArrayLength {
-    FrameSlot target;
-    Operand array;
-    std::uint32_t dimension;
-};
 struct Halt {};
 using InstructionData =
     std::variant<Initialize, SetFP, Arithmetic64, Compare64, Jump,
                  JumpIfNonzero, Call, Enter, Return, GetRV64, Push64, Drop,
                  SetRV64, Move64, Negate64, BitNot64, ConvertInteger,
-                 CheckShift32, ReadLine, ParseInput, Output, AllocateArray,
-                 ArrayAddress, ArrayLength, Halt>;
+                 CheckShift32, ParseInput, AllocateArray, ArrayAddress, Halt>;
 
 using ExpressionId =
     std::size_t;  // Index in the containing function's expressions.
@@ -226,11 +214,17 @@ struct DebugInfo {
     std::vector<FunctionDebugInfo> functions;
 };
 // Target-specific IR. Contains no assembly syntax or encoded instruction sizes.
+struct AssemblyLibrary {
+    std::string path;
+    SourceOrigin origin;
+};
+
 struct Program {
     std::vector<CodeFragment> code;
     std::vector<ConstantData> constants;
     std::vector<ReservedData> data;
     DebugInfo debug;
+    std::vector<AssemblyLibrary> libraries;
 };
 
 FrameSlot parameterSlot(std::size_t index, std::size_t count);
