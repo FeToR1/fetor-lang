@@ -1,5 +1,7 @@
 #pragma once
 
+#include <set>
+
 #include "debug_info.h"
 #include "machine.h"
 
@@ -27,6 +29,8 @@ class FrameInspector {
    private:
     MachineView& memory_;
     const DebugInfo& debug_;
+    std::set<std::uint32_t> activeObjects_;
+    std::string object(std::uint64_t word, std::size_t& budget);
     std::string value(const DebugType& type, std::uint64_t word,
                       std::size_t& budget);
 };

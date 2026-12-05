@@ -8,13 +8,13 @@
 #include <stdexcept>
 #include <string_view>
 
+#include "fetor/debug_format.h"
 #include "fetor/vm_layout.h"
 
 namespace fetor::inspect {
 namespace {
 constexpr auto serializedWordSize = sizeof(std::uint32_t);
-constexpr std::string_view debugSignature = "FETORDBG";
-constexpr std::uint32_t legacyDebugVersion = 2;
+constexpr std::string_view debugSignature = debug_format::signature;
 constexpr auto noExpressionId = std::numeric_limits<std::uint32_t>::max();
 
 class Reader {
@@ -192,7 +192,7 @@ const DebugInstruction* DebugInfo::instructionAt(std::uint32_t address) const {
 }
 
 DebugInfo DebugInfo::decode(const std::vector<unsigned char>& payload) {
-    // Minimum encoded sizes, including support for the legacy version.
+    // Minimum encoded sizes.
     constexpr unsigned minFunctionSize = 48;
     constexpr unsigned minVariableSize = 32;
     constexpr unsigned minExpressionSize = 16;
@@ -201,12 +201,8 @@ DebugInfo DebugInfo::decode(const std::vector<unsigned char>& payload) {
     Reader reader(payload);
     if (reader.remaining() < debugSignature.size() ||
         reader.bytes(debugSignature.size()) != debugSignature)
-        Reader::fail("missing FETORDBG signature");
+        Reader::fail("unrecognized debug signature; rebuild the binary");
     DebugInfo result;
-    result.version = reader.word();
-    if (result.version != legacyDebugVersion &&
-        result.version != scopedVariablesVersion)
-        Reader::fail("unsupported FETORDBG version; rebuild the binary");
     const auto functions = reader.word(), instructions = reader.word();
     reader.records(functions, minFunctionSize);
     for (std::uint32_t i = 0; i < functions; ++i) {
@@ -239,8 +235,7 @@ DebugInfo DebugInfo::decode(const std::vector<unsigned char>& payload) {
             DebugExpression expression;
             expression.source = reader.source();
             expression.entry = reader.word();
-            if (result.version >= scopedVariablesVersion)
-                expression.visible = reader.ids();
+            expression.visible = reader.ids();
             if (expression.entry < function.entry ||
                 expression.entry >= function.end)
                 Reader::fail("expression outside its function");
@@ -258,8 +253,7 @@ DebugInfo DebugInfo::decode(const std::vector<unsigned char>& payload) {
         const auto expression = reader.word();
         if (expression != noExpressionId) instruction.expression = expression;
         instruction.source = reader.source();
-        if (result.version >= scopedVariablesVersion)
-            instruction.initialized = reader.ids();
+        instruction.initialized = reader.ids();
         if (instruction.begin >= instruction.end ||
             instruction.end > vm::bankSize ||
             (!result.instructions.empty() &&
@@ -271,7 +265,24 @@ DebugInfo DebugInfo::decode(const std::vector<unsigned char>& payload) {
             Reader::fail("invalid expression ID");
         result.instructions.push_back(std::move(instruction));
     }
-    if (reader.remaining()) Reader::fail("unexpected FETORDBG trailer");
+    const auto count = reader.word();
+    reader.records(count, 16);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto table = reader.word();
+        DebugClass object{reader.type()};
+        if (table > vm::bankSize - vm::addressSize ||
+            !object.type.ranks.empty())
+            Reader::fail("invalid class description");
+        const auto fields = reader.word();
+        if (fields > (vm::bankSize - vm::objectHeaderSize) / vm::wordSize)
+            Reader::fail("class exceeds the Data bank");
+        reader.records(fields, 12);
+        for (std::uint32_t j = 0; j < fields; ++j)
+            object.fields.push_back({reader.text(), reader.type()});
+        if (!result.classes.emplace(table, std::move(object)).second)
+            Reader::fail("duplicate class method table");
+    }
+    if (reader.remaining()) Reader::fail("unexpected debug section trailer");
     return result;
 }
 

@@ -25,6 +25,16 @@ Payload assembleMetadata(const Program& program, const std::string& listing) {
         for (const auto& instruction : fragment.instructions)
             sizes.push_back(instructionSize(instruction));
     Payload result;
+    std::uint32_t constantAddress = 0;
+    for (const auto& constant : program.constants)
+        constantAddress +=
+            static_cast<std::uint32_t>(constantSize(constant.value));
+    for (const auto& table : program.methodTables) {
+        result.labels.emplace(table.label, constantAddress);
+        constantAddress +=
+            (static_cast<std::uint32_t>(table.methods.size()) + 1) *
+            addressSize;
+    }
     std::istringstream input(listing);
     std::string line;
     std::uint32_t pc = 0;
@@ -180,12 +190,28 @@ void checkContainer() {
     std::fill_n(binary.begin() + sectionCount, sizeof(std::uint32_t), 0xff);
     rejects([&] { readSection(binary, "abc"); });
 }
+void checkClassMetadata() {
+    const auto program = compile(analyzeFiles({"examples/classes.fed"}), true);
+    const auto payload = assembleMetadata(program, listing(program));
+    const auto info = DebugInfo::decode(payload.bytes);
+    const auto address = payload.labels.at(program.methodTables.front().label);
+    const auto& object = info.classes.at(address);
+    require(
+        info.instructions.back().end == payload.codeEnd &&
+            object.type.name() == "Truck<int>" && object.fields.size() == 2 &&
+            object.fields[0].name == "id" &&
+            object.fields[0].type.name() == "int" &&
+            object.fields[1].name == "capacity",
+        "Metadata must round-trip the concrete class and its inherited fields");
+}
+
 }  // namespace
 
 int main() {
     try {
         checkMetadata(false);
         checkMetadata(true);
+        checkClassMetadata();
         checkContainer();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

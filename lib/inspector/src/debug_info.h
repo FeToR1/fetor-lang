@@ -2,12 +2,12 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace fetor::inspect {
-inline constexpr std::uint32_t scopedVariablesVersion = 3;
 
 struct SourcePosition {
     std::string file;
@@ -44,10 +44,18 @@ struct DebugInstruction {
     SourcePosition source;
     std::vector<std::uint32_t> initialized;
 };
+struct DebugField {
+    std::string name;
+    DebugType type;
+};
+struct DebugClass {
+    DebugType type;
+    std::vector<DebugField> fields;
+};
 struct DebugInfo {
-    std::uint32_t version = 0;
     std::vector<DebugFunction> functions;
     std::vector<DebugInstruction> instructions;
+    std::map<std::uint32_t, DebugClass> classes;
     const DebugFunction* functionAt(std::uint32_t address) const;
     const DebugInstruction* instructionAt(std::uint32_t address) const;
     static DebugInfo decode(const std::vector<unsigned char>& payload);

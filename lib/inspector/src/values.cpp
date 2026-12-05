@@ -161,7 +161,44 @@ std::string FrameInspector::value(const DebugType& type, std::uint64_t word,
             reference & ~stringDataBankFlag, size);
         return quoteText({bytes.begin(), bytes.end()});
     }
-    throw CommandError("Unsupported debug type: " + type.name());
+    return object(word, budget);
+}
+
+std::string FrameInspector::object(std::uint64_t word, std::size_t& budget) {
+    if (!word) return "null";
+    if (!budget) return "...";
+    if (word > vm::bankSize - vm::objectHeaderSize)
+        throw CommandError("Invalid object reference");
+    const auto reference = static_cast<std::uint32_t>(word);
+    const auto header = memory_.memory("Data", reference, vm::objectHeaderSize);
+    const auto table = static_cast<std::uint32_t>(
+        MachineView::bigEndian(header, 0, vm::addressSize));
+    const auto found = debug_.classes.find(table);
+    if (found == debug_.classes.end())
+        throw CommandError("Unknown object method table");
+    const auto& object = found->second;
+    if (object.fields.size() !=
+        MachineView::bigEndian(header, vm::addressSize, vm::addressSize))
+        throw CommandError("Object field count does not match its type");
+    if (!activeObjects_.insert(reference).second) return "<cycle>";
+    std::string result = object.type.name() + " {";
+    const auto fields = memory_.memory(
+        "Data", reference + vm::objectHeaderSize,
+        static_cast<std::uint32_t>(object.fields.size() * vm::wordSize));
+    for (std::size_t i = 0; i < object.fields.size(); ++i) {
+        if (i) result += ", ";
+        if (!budget) {
+            result += "...";
+            break;
+        }
+        --budget;
+        const auto& field = object.fields[i];
+        const auto stored =
+            MachineView::bigEndian(fields, i * vm::wordSize, vm::wordSize);
+        result += field.name + " = " + value(field.type, stored, budget);
+    }
+    activeObjects_.erase(reference);
+    return result + "}";
 }
 
 Frame FrameInspector::current() {
@@ -200,8 +237,7 @@ std::vector<Binding> FrameInspector::visible(const Frame& frame) const {
     std::vector<Binding> result;
     if (!frame.function) return result;
     const auto* visibleIds =
-        debug_.version >= scopedVariablesVersion && frame.instruction &&
-                frame.instruction->expression
+        frame.instruction && frame.instruction->expression
             ? &frame.function->expressions.at(*frame.instruction->expression)
                    .visible
             : nullptr;
@@ -218,6 +254,7 @@ std::vector<Binding> FrameInspector::visible(const Frame& frame) const {
 }
 
 std::string FrameInspector::read(const Frame& frame, Binding binding) {
+    activeObjects_.clear();
     const auto& variable = *binding.variable;
     if (!binding.argument &&
         (!frame.instruction ||
@@ -243,8 +280,6 @@ void SourceDebugger::variables(std::ostream& output, bool parameters,
                                const std::string& name) {
     const auto frame = current();
     if (!frame.function) throw CommandError("No current source function");
-    if (!parameters && info_.version < scopedVariablesVersion)
-        throw CommandError("Rebuild the binary for variable scope information");
     auto bindings = parameters ? std::vector<Binding>{} : visible(frame);
     if (parameters)
         for (const auto& parameter : frame.function->parameters)

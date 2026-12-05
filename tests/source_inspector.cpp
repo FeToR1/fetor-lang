@@ -161,6 +161,12 @@ int backend() {
             put(104, 65000);
             put(112, 0xdeadbeef);
             put(120, 99);
+            put(128, 4096);
+            put(4096, 300, 4);
+            put(4100, 3, 4);
+            put(4104, 42);
+            put(4112, 5000);
+            put(4120, 4096);
             data[1024] = 0xd0;
             data[1025] = 0xb0;
             data[1026] = 10;
@@ -230,7 +236,6 @@ int backend() {
 
 DebugInfo symbols() {
     DebugInfo result;
-    result.version = 3;
     DebugFunction main;
     main.name = "main";
     main.entry = 7;
@@ -264,6 +269,10 @@ DebugInfo symbols() {
 
 void checkValues(const std::string& executable) {
     auto debug = symbols();
+    debug.classes.emplace(300, DebugClass{{"Truck<int>", {}},
+                                          {{"id", {"int", {}}},
+                                           {"capacity", {"int", {}}},
+                                           {"next", {"Vehicle<int>", {}}}}});
     const std::vector<std::pair<std::string, DebugType>> values = {
         {"truth", {"bool", {}}},     {"huge", {"ulong", {}}},
         {"negative", {"long", {}}},  {"text", {"string", {}}},
@@ -271,14 +280,16 @@ void checkValues(const std::string& executable) {
         {"minint", {"int", {}}},     {"maxuint", {"uint", {}}},
         {"matrix", {"int", {2}}},    {"nested", {"int", {1, 1}}},
         {"literal", {"string", {}}}, {"bad", {"int", {1}}},
-        {"pending", {"int", {}}}};
+        {"pending", {"int", {}}},    {"vehicle", {"Vehicle<int>", {}}}};
     auto& main = debug.functions[0];
-    main.frameBytes = 112;
+    main.frameBytes = 128;
     for (std::size_t i = 0; i < values.size(); ++i) {
         const auto id = static_cast<std::uint32_t>(i + 1);
-        main.locals.push_back({id, values[i].first, values[i].second,
-                               static_cast<std::int32_t>((i + 1) * 8),
-                               main.source});
+        main.locals.push_back(
+            {id, values[i].first, values[i].second,
+             static_cast<std::int32_t>(
+                 values[i].first == "vehicle" ? 120 : (i + 1) * 8),
+             main.source});
         for (auto& expression : main.expressions)
             expression.visible.push_back(id);
         if (values[i].first != "pending")
@@ -299,6 +310,8 @@ void checkValues(const std::string& executable) {
           "maxuint: uint = 4294967295", "matrix: int(,) = [[1, 2], [3, 4]]",
           "nested: int()() = [[7, 8], null]", "literal: string = \"ok\"",
           "bad: int() = <unavailable:", "pending: int = <may be uninitialized>",
+          "vehicle: Vehicle<int> = Truck<int> {id = 42, capacity = 5000, next "
+          "= <cycle>}",
           "No parameters.", "Variable is not visible: missing"})
         require(text.find(expected) != std::string::npos,
                 std::string("Missing value: ") + expected + "\n" + text);

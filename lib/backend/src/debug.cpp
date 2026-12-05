@@ -5,11 +5,11 @@
 #include <ostream>
 #include <stdexcept>
 
+#include "fetor/debug_format.h"
 #include "fetor/ir.h"
 
 namespace fetor::vm::detail {
 namespace {
-constexpr std::uint32_t formatVersion = 3;
 constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
 
 class Writer {
@@ -100,8 +100,7 @@ void writeDebugSection(const Program& program, std::ostream& output) {
         count += fragment.instructions.size();
     output << "\n[section name=fetor_debug]\n";
     Writer writer(output);
-    writer.bytes("FETORDBG");
-    writer.word(formatVersion);
+    writer.bytes(debug_format::signature);
     writer.word(program.debug.functions.size());
     writer.word(count);
     for (const auto& function : program.debug.functions)
@@ -116,6 +115,16 @@ void writeDebugSection(const Program& program, std::ostream& output) {
                                                : absent);
             writer.origin(instruction.origin);
             writer.ids(instruction.initialized);
+        }
+    }
+    writer.word(program.methodTables.size());
+    for (const auto& table : program.methodTables) {
+        writer.address(table.label);
+        writer.type(table.type);
+        writer.word(table.fields.size());
+        for (const auto& field : table.fields) {
+            writer.text(field.name);
+            writer.type(field.type);
         }
     }
 }
