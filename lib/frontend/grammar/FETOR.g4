@@ -16,7 +16,8 @@ classMember: (PUBLIC | PRIVATE)? (functionDecl | variableDecl)
 constructorDecl: CONSTRUCTOR LPAREN argList? RPAREN NEWLINE*
                  (BASE LPAREN exprList? RPAREN ';')? block END CONSTRUCTOR;
 
-funcSignature: IDENTIFIER LPAREN argList? RPAREN AS typeRef;
+funcSignature: IDENTIFIER externalTypeParameter? LPAREN argList? RPAREN AS typeRef;
+externalTypeParameter: LBRACE IDENTIFIER RBRACE;
 
 argList: argDef (',' argDef)*;
 
@@ -60,7 +61,12 @@ additiveExpr: multiplicativeExpr ((PLUS | MINUS) multiplicativeExpr)*;
 multiplicativeExpr: unaryExpr ((MULT | DIV | FLOOR_DIV | MOD) unaryExpr)*;
 unaryExpr: (PLUS | MINUS | NOT | BIT_NOT) unaryExpr | postfixExpr;
 // both array and function call : a(0)
-postfixExpr: postfixExpr LPAREN exprList? RPAREN | postfixExpr DOT IDENTIFIER | primaryExpr;
+postfixExpr
+    : postfixExpr LPAREN exprList? RPAREN
+    | postfixExpr DOT IDENTIFIER
+    | IDENTIFIER LBRACE typeRef RBRACE LPAREN exprList? RPAREN
+    | primaryExpr
+    ;
 exprList: expr (',' expr)*;
 primaryExpr: IDENTIFIER | SELF | literal | LPAREN expr RPAREN | NEW namedType? LPAREN exprList? RPAREN;
 
@@ -74,7 +80,7 @@ typeRef
 
 namedType: IDENTIFIER (LBRACE typeRef (',' typeRef)* RBRACE)?;
 
-builtinType: BOOL | BYTE | INT | UINT | LONG | ULONG | CHAR | STRING | INPUT_LINE | PRINT_ARG;
+builtinType: BOOL | BYTE | INT | UINT | LONG | ULONG | CHAR | STRING;
 
 //  tokens
 
@@ -113,8 +119,6 @@ LONG: 'long';
 ULONG: 'ulong';
 CHAR: 'char';
 STRING: 'string';
-INPUT_LINE: 'InputLine';
-PRINT_ARG: 'PrintArg';
 
 BOOL_LIT: 'true' | 'false';
 HEX_LIT: '0' [xX] [0-9a-fA-F]+ INTEGER_SUFFIX?;

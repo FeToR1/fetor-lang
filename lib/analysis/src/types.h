@@ -23,6 +23,7 @@ struct ExpressionInfo {
     struct Call {
         const Function* signature;
         std::optional<std::size_t> slot;
+        std::optional<Type> typeArgument;
     };
     struct ObjectCreation {
         const Function* constructor;

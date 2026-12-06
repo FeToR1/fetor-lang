@@ -1,5 +1,3 @@
-declare function print(value as PrintArg, newline as bool = true) as int lib "../vm/libfed.asm"
-
 class Vehicle{T}
     private dim id as T
 

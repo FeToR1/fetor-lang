@@ -11,7 +11,8 @@ using namespace fetor::test;
 void checkLanguage() {
     const auto examples =
         analyzeFiles({"examples/basics.fed", "examples/arrays.fed",
-                      "examples/control_flow.fed", "examples/io.fed"});
+                      "examples/control_flow.fed", "examples/io.fed",
+                      "vm/io.fed"});
     require(examples.errors.empty(), "The language examples must type-check");
     const auto& file = examples.files.front();
     std::ostringstream graphs;
@@ -26,7 +27,7 @@ void checkLanguage() {
 
 void checkDiagnostics() {
     constexpr auto file = "tests/fixtures/invalid.fed";
-    const auto rejected = analyzeFiles({file});
+    const auto rejected = analyzeFiles({file, "vm/io.fed"});
     for (const auto& [message, count] : {
              std::pair{"may finish without a result", 1},
              {"before initialization", 3},
@@ -41,6 +42,9 @@ void checkDiagnostics() {
              {"expects 1 type arguments", 1},
              {"cannot return a value", 1},
              {"typed context", 2},
+             {"Cannot infer type of input()", 1},
+             {"requires a built-in scalar type or an array of one", 1},
+             {"Conflicting type arguments inferred", 1},
          }) {
         const auto actual = std::count_if(
             rejected.errors.begin(), rejected.errors.end(),
@@ -72,8 +76,10 @@ void checkExternalCalls() {
     const auto program = compile(source, true);
     const auto assembly = listing(program);
     require(program.libraries.size() == 2 &&
-                assembly.find("    call input\n") != std::string::npos &&
-                assembly.find("    parsebyte ") != std::string::npos &&
+                assembly.find("    call input\n    drop 8\n") !=
+                    std::string::npos &&
+                assembly.find(": dq 0x106\n") != std::string::npos &&
+                assembly.find("    parsebyte ") == std::string::npos &&
                 assembly.find("    call print\n    drop 24\n") !=
                     std::string::npos &&
                 assembly.find("    call helper\n    drop 8\n") !=
@@ -90,7 +96,7 @@ void checkExternalCalls() {
 }
 
 void checkClasses() {
-    const auto example = analyzeFiles({"examples/classes.fed"});
+    const auto example = analyzeFiles({"examples/classes.fed", "vm/io.fed"});
     const auto program = compile(example, true);
     const auto assembly = listing(program);
     require(program.methodTables.size() == 1,
@@ -114,13 +120,13 @@ void checkClasses() {
 
 void checkCodegen() {
     const auto repl =
-        analyzeFiles({"examples/main.fed", "examples/fibonacci.fed"});
+        analyzeFiles({"examples/main.fed", "examples/fibonacci.fed", "vm/io.fed"});
     const auto raw = compile(repl, false);
     auto optimized = compile(repl, true);
     const auto assembly = listing(optimized);
     for (const auto* text :
          {"    call repl_entry", "    call fib_entry",
-          "    call fibOnArrays_entry", "    call input", "    parsei32",
+          "    call fibOnArrays_entry", "    call input", "    call print",
           "    allocarray", "[section name=fetor_debug]"})
         require(assembly.find(text) != std::string::npos,
                 std::string("REPL listing lost ") + text);
@@ -155,7 +161,7 @@ void checkCodegen() {
     for (const auto* name :
          {"examples/debug/main.fed", "examples/debug/flow.fed",
           "examples/debug/input.fed"})
-        compile(analyzeFiles({name}), true);
+        compile(analyzeFiles({name, "vm/io.fed"}), true);
 
     constexpr auto fixture = "tests/fixtures/constant_capacity.fed";
     auto oversizedSource = readSource(fixture);

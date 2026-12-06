@@ -25,11 +25,18 @@ using Functions = std::unordered_map<std::string, FunctionSymbol>;
 bool sameSignature(const FunctionSymbol& symbol, const Function& right,
                    const std::string& rightSource) {
     const auto& left = *symbol.signature;
-    if (left.returnType != right.returnType ||
+    const auto sameType = [&](const Type& a, const Type& b) {
+        const bool parameter = left.isTypeParameter(a);
+        return parameter == right.isTypeParameter(b) && (parameter || a == b);
+    };
+    if (!sameType(left.returnType, right.returnType) ||
         left.parameters.size() != right.parameters.size())
         return false;
     if (left.external.has_value() != right.external.has_value()) return false;
     if (left.external) {
+        if (left.external->typeParameter.has_value() !=
+            right.external->typeParameter.has_value())
+            return false;
         const auto libraryPath = [](const std::string& source,
                                     const std::string& library) {
             return (std::filesystem::u8path(source).parent_path() /
@@ -44,7 +51,7 @@ bool sameSignature(const FunctionSymbol& symbol, const Function& right,
     for (std::size_t i = 0; i < left.parameters.size(); ++i) {
         const auto& a = left.parameters[i];
         const auto& b = right.parameters[i];
-        if (a.type != b.type ||
+        if (!sameType(a.type, b.type) ||
             a.defaultValue.has_value() != b.defaultValue.has_value())
             return false;
         if (a.defaultValue &&
@@ -137,11 +144,11 @@ class TypeChecker : public Visitor {
             infer(*baseCall);
         }
         if (body) checkStatements(*body);
-        for (const auto& [expression, builtin] : contextual_) {
+        for (const auto& [expression, name] : contextual_) {
             const auto found = types_.find(expression);
             if (found == types_.end() || found->second.type == Type{})
-                error(*expression, std::string("Cannot infer type of ") +
-                                       builtin + "(): provide a typed context");
+                error(*expression, "Cannot infer type of " + name +
+                                       "(): provide a typed context or an explicit type");
         }
         return parameters;
     }
@@ -179,9 +186,6 @@ class TypeChecker : public Visitor {
                                               sourceName_, declaration.location)
                               .value_or(Type{});
         checked_.localTypes.emplace(&declaration, type);
-        if (type.isLibraryType())
-            errors_.push_back({sourceName_, declaration.location,
-                               "Library ABI types cannot be local variables"});
         auto& bindings = declarations_[&declaration];
         for (const auto& name : declaration.names) {
             const auto id = nextLocalId_++;
@@ -249,14 +253,6 @@ class TypeChecker : public Visitor {
     }
     void expect(const Expression& expression, const Checked& actual,
                 const Type& expected, const std::string& context) {
-        if (actual && actual->type != Type{} && expected.isPrintArg()) {
-            auto element = actual->type;
-            element.arrayRanks.clear();
-            if (element.isBuiltinScalar()) {
-                conversions_.insert_or_assign(&expression, expected);
-                return;
-            }
-        }
         if (actual && actual->type.isIntegerScalar() &&
             expected.isIntegerScalar()) {
             if (actual->type != expected)
@@ -305,7 +301,8 @@ class TypeChecker : public Visitor {
         return std::nullopt;
     }
     void checkArguments(const Arguments& arguments, const Function& function,
-                        std::size_t skip, const Expression& expression) {
+                        std::size_t skip, const Expression& expression,
+                        const Type* typeArgument = nullptr) {
         const auto begin = function.parameters.begin() + skip;
         const auto firstOptional = std::find_if(
             begin, function.parameters.end(),
@@ -323,13 +320,66 @@ class TypeChecker : public Visitor {
         for (std::size_t i = 0; i < arguments.size(); ++i) {
             const auto* type =
                 i < total ? &function.parameters[i + skip].type : nullptr;
-            const auto actual = infer(
-                *arguments[i], type && !type->isPrintArg() ? type : nullptr);
+            if (type && function.isTypeParameter(*type)) type = typeArgument;
+            const auto actual = infer(*arguments[i], type);
             if (type)
                 expect(
                     *arguments[i], actual, *type,
                     "argument " + std::to_string(i + 1) + " of '" + name + "'");
         }
+    }
+
+    Checked inferExternalCall(const Function& function, const ApplyExpr& apply,
+                              const Expression& expression,
+                              const Type* expected) {
+        const bool returnsTypeParameter =
+            function.isTypeParameter(function.returnType);
+        std::optional<Type> type;
+        if (apply.typeArgument) {
+            type = classes_.resolveTypeRef(*apply.typeArgument, owner_,
+                                           sourceName_, expression.location);
+            if (!type) return std::nullopt;
+        } else {
+            bool unresolvedArgument = false;
+            const auto count =
+                std::min(apply.arguments.size(), function.parameters.size());
+            for (std::size_t i = 0; i < count; ++i) {
+                if (!function.isTypeParameter(function.parameters[i].type))
+                    continue;
+                const auto actual = infer(*apply.arguments[i]);
+                if (!actual) return std::nullopt;
+                if (actual->type == Type{}) {
+                    unresolvedArgument = true;
+                    continue;
+                }
+                if (type && *type != actual->type) {
+                    error(expression, "Conflicting type arguments inferred for '" +
+                                          function.name + "'");
+                    return std::nullopt;
+                }
+                type = actual->type;
+            }
+            if (!type && returnsTypeParameter && expected && *expected != Type{})
+                type = *expected;
+            if (!type) {
+                checkArguments(apply.arguments, function, 0, expression);
+                // An unresolved argument already tracks its own diagnostic.
+                if (!unresolvedArgument)
+                    contextual_.emplace(&expression, function.name);
+                return Value{};
+            }
+        }
+        auto element = *type;
+        element.arrayRanks.clear();
+        if (!element.isBuiltinScalar()) {
+            error(expression, "'" + function.name +
+                                  "' requires a built-in scalar type or an "
+                                  "array of one");
+            return std::nullopt;
+        }
+        checkArguments(apply.arguments, function, 0, expression, &*type);
+        const auto result = returnsTypeParameter ? *type : function.returnType;
+        return Value{result, Value::Call{&function, {}, std::move(type)}};
     }
 
     Checked infer(const NewExpr& creation, const Expression& expression,
@@ -535,7 +585,6 @@ class TypeChecker : public Visitor {
     Checked infer(const ApplyExpr& apply, const Expression& expression,
                   const Type* expected) {
         const auto& base = *apply.base;
-        std::vector<Checked> arguments;
         if (const auto* name = std::get_if<NameExpr>(&base.data);
             name && !findLocal(name->name)) {
             const auto found = functions_.find(name->name);
@@ -549,20 +598,19 @@ class TypeChecker : public Visitor {
                 return std::nullopt;
             }
             const auto& function = *found->second.signature;
-            checkArguments(apply.arguments, function, 0, expression);
-            const Value::Call call{&function};
-            if (!function.returnType.isInputLine())
-                return Value{function.returnType, call};
-            if (!expected || *expected == Type{} || expected->isPrintArg()) {
-                contextual_.emplace(&expression, function.name);
-                return Value{Type{}, call};
-            }
-            if (!expected->isBuiltinScalar()) {
-                error(expression, "InputLine requires a scalar type context");
+            if (function.external && function.external->typeParameter)
+                return inferExternalCall(function, apply, expression, expected);
+            if (apply.typeArgument) {
+                error(expression, "'" + function.name +
+                                      "' does not take a type argument");
                 return std::nullopt;
             }
-            conversions_.insert_or_assign(&expression, *expected);
-            return Value{*expected, call};
+            checkArguments(apply.arguments, function, 0, expression);
+            return Value{function.returnType, Value::Call{&function, {}, {}}};
+        }
+        if (apply.typeArgument) {
+            error(expression, "Only global external functions take type arguments");
+            return std::nullopt;
         }
         if (const auto* member = std::get_if<MemberExpr>(&base.data)) {
             const auto* concrete = receiver(*member, base);
@@ -576,10 +624,11 @@ class TypeChecker : public Visitor {
                 checkArguments(apply.arguments, *method.function, 1,
                                expression);
                 return Value{method.function->returnType,
-                             Value::Call{method.function, slot}};
+                             Value::Call{method.function, slot, {}}};
             }
         }
         const auto array = infer(base);
+        std::vector<Checked> arguments;
         for (const auto& argument : apply.arguments)
             arguments.push_back(infer(*argument));
         if (!array) return std::nullopt;
@@ -640,23 +689,17 @@ std::vector<CheckedFunction> checkTypes(AnalysisResult& analysis) {
                 checkExternal(*function->external, [&](const char* message) {
                     reject(function->location, message);
                 });
-            if (!classes.validate(function->returnType, file.name,
+            if (!function->isTypeParameter(function->returnType) &&
+                !classes.validate(function->returnType, file.name,
                                   function->location))
                 symbol.invalid = true;
-            if (function->returnType.isLibraryType() &&
-                !(function->external && function->returnType.isInputLine()))
-                reject(function->location,
-                       "InputLine is only allowed as an external result");
             std::unordered_set<std::string> parameters;
             bool optional = false;
             for (const auto& parameter : function->parameters) {
-                if (!classes.validate(parameter.type, file.name,
+                if (!function->isTypeParameter(parameter.type) &&
+                    !classes.validate(parameter.type, file.name,
                                       parameter.location))
                     symbol.invalid = true;
-                if (parameter.type.isLibraryType() &&
-                    !(function->external && parameter.type.isPrintArg()))
-                    reject(parameter.location,
-                           "PrintArg is only allowed as an external parameter");
                 if (parameter.defaultValue) {
                     optional = true;
                     const Type actual{parameter.defaultValue->type};

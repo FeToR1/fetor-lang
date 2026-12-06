@@ -118,10 +118,6 @@ TypeKind typeKindOf(const antlr4::Token* token) {
         case Parser::STRING:
         case Parser::STRING_LIT:
             return TypeKind::String;
-        case Parser::INPUT_LINE:
-            return TypeKind::InputLine;
-        case Parser::PRINT_ARG:
-            return TypeKind::PrintArg;
         default:
             throw std::logic_error("Unexpected type or literal token");
     }
@@ -185,7 +181,13 @@ ExprPtr buildExpression(Context* context) {
                               UnaryExpr{unaryOperatorOf(unary->getStart()),
                                         buildExpression(unary->unaryExpr())});
     if (auto* call = dynamic_cast<Parser::PostfixExprContext*>(context);
-        call && call->postfixExpr()) {
+        call && call->typeRef()) {
+        auto* name = call->IDENTIFIER()->getSymbol();
+        return makeExpression(
+            name, ApplyExpr{makeExpression(name, NameExpr{name->getText()}),
+                            buildArguments(call->exprList()),
+                            buildType(call->typeRef())});
+    } else if (call && call->postfixExpr()) {
         auto base = buildExpression(call->postfixExpr());
         if (call->DOT())
             return makeExpression(
@@ -193,7 +195,7 @@ ExprPtr buildExpression(Context* context) {
                 MemberExpr{std::move(base), call->IDENTIFIER()->getText()});
         return makeExpression(
             call->getStart(),
-            ApplyExpr{std::move(base), buildArguments(call->exprList())});
+            ApplyExpr{std::move(base), buildArguments(call->exprList()), {}});
     }
 
     // Binary rules alternate operands/operators; assignment recurses on the
@@ -306,6 +308,16 @@ std::unique_ptr<Function> buildFunction(Parser::FunctionDeclContext* context) {
     result->name = signature->IDENTIFIER()->getText();
     result->returnType = buildType(signature->typeRef());
     result->parameters = buildParameters(signature->argList());
+    std::optional<std::string> typeParameter;
+    if (auto* parameter = signature->externalTypeParameter()) {
+        auto* name = parameter->IDENTIFIER()->getSymbol();
+        if (!context->DECLARE()) {
+            const auto location = locationOf(name);
+            throw ParseError{location.line, location.column,
+                             "Type parameters require an external declaration"};
+        }
+        typeParameter = name->getText();
+    }
     if (context->DECLARE()) {
         const auto unquote = [](auto* token) {
             const auto text = token->getSymbol()->getText();
@@ -313,7 +325,8 @@ std::unique_ptr<Function> buildFunction(Parser::FunctionDeclContext* context) {
         };
         result->external = ExternalFunction{
             unquote(context->STRING_LIT(0)),
-            context->ALIAS() ? unquote(context->STRING_LIT(1)) : result->name};
+            context->ALIAS() ? unquote(context->STRING_LIT(1)) : result->name,
+            std::move(typeParameter)};
     }
     if (auto* body = context->functionBody()) {
         result->body = std::make_unique<Block>(buildBlock(body->block()));

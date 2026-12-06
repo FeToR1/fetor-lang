@@ -1,4 +1,4 @@
-declare function print(value as PrintArg, newline as bool = true) as int lib "libfed.asm"
+declare function print{T}(value as T, newline as bool = true) as int lib "libfed.asm"
 function main() as int
     if false then print(""); end if
     0

@@ -123,20 +123,6 @@ struct ConvertInteger {
 struct CheckShift32 {
     Operand count;
 };
-enum class InputFormat {
-    Signed,
-    Unsigned,
-    Signed32,
-    Unsigned32,
-    Byte,
-    Boolean,
-    Character,
-    Text
-};
-struct ParseInput {
-    FrameSlot target;
-    InputFormat format;
-};
 struct AllocateArray {
     FrameSlot target;
     std::uint32_t rank;
@@ -164,7 +150,7 @@ using InstructionData =
     std::variant<Initialize, SetFP, Arithmetic64, Compare64, Jump,
                  JumpIfNonzero, Call, Enter, Return, GetRV64, Push64, Drop,
                  SetRV64, Move64, Negate64, BitNot64, ConvertInteger,
-                 CheckShift32, ParseInput, AllocateArray, ArrayAddress,
+                 CheckShift32, AllocateArray, ArrayAddress,
                  AllocateObject, FieldAddress, VirtualCall, Halt>;
 
 using ExpressionId =

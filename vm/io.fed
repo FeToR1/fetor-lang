@@ -1,0 +1,2 @@
+declare function input{T}() as T lib "libfed.asm"
+declare function print{T}(value as T, newline as bool = true) as int lib "libfed.asm"

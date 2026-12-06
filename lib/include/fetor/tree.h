@@ -103,6 +103,7 @@ struct AssignExpr {
 struct ApplyExpr {
     std::unique_ptr<Expression> base;
     std::vector<std::unique_ptr<Expression>> arguments;
+    std::optional<Type> typeArgument;
 };
 
 using Arguments = std::vector<std::unique_ptr<Expression>>;
@@ -174,12 +175,6 @@ struct Result : Visitable<Result> {
     std::unique_ptr<Expression> value;
 };
 
-struct Print : Visitable<Print> {
-    using Visitable::Visitable;
-    std::unique_ptr<Expression> value;
-    std::unique_ptr<Expression> newline;  // Omitted means true.
-};
-
 struct Declaration : Visitable<Declaration> {
     using Visitable::Visitable;
     std::vector<std::string> names;
@@ -209,6 +204,7 @@ struct Break : Visitable<Break> {
 struct ExternalFunction {
     std::string library;
     std::string symbol;
+    std::optional<std::string> typeParameter;
 };
 
 struct Function : Visitable<Function> {
@@ -218,6 +214,12 @@ struct Function : Visitable<Function> {
     Type returnType;
     std::optional<ExternalFunction> external;
     std::string displayName;  // Qualified name of a concrete member.
+    bool isTypeParameter(const Type& type) const {
+        const auto* name = type.customName();
+        return external && external->typeParameter && name &&
+               *name == *external->typeParameter && !type.isArray() &&
+               type.arguments().empty();
+    }
     bool isConstructor() const { return returnType.isVoid(); }
     std::unique_ptr<Block> body;  // nullptr means a declaration without a body.
 };

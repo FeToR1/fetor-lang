@@ -1,17 +1,63 @@
-; The caller parses InputLine immediately, before reusing its stack buffer.
+; The final ABI word at FP-16 describes the type argument.
+; Scalars: 1 long, 2 ulong, 3 bool, 4 char, 5 string, 6 int, 7 uint, 8 byte.
+; Each 256 adds a layer of arrays, with ranks stored in the array headers.
 [section name=program]
 input:
+    enter 8
+    uge64 [FP+0], [FP-16], (libfed_depth_step)
+    jnz [FP+0], libfed_input_array_error
     readline
+    eq64 [FP+0], [FP-16], (libfed_long)
+    jnz [FP+0], libfed_input_long
+    eq64 [FP+0], [FP-16], (libfed_ulong)
+    jnz [FP+0], libfed_input_ulong
+    eq64 [FP+0], [FP-16], (libfed_bool)
+    jnz [FP+0], libfed_input_bool
+    eq64 [FP+0], [FP-16], (libfed_char)
+    jnz [FP+0], libfed_input_char
+    eq64 [FP+0], [FP-16], (libfed_string)
+    jnz [FP+0], libfed_input_string
+    eq64 [FP+0], [FP-16], (libfed_int)
+    jnz [FP+0], libfed_input_int
+    eq64 [FP+0], [FP-16], (libfed_uint)
+    jnz [FP+0], libfed_input_uint
+    parsebyte [FP+0]
+libfed_input_return:
+    setrv64 [FP+0]
     ret
+libfed_input_long:
+    parsei64 [FP+0]
+    jmp libfed_input_return
+libfed_input_ulong:
+    parseu64 [FP+0]
+    jmp libfed_input_return
+libfed_input_bool:
+    parsebool [FP+0]
+    jmp libfed_input_return
+libfed_input_char:
+    parsechar [FP+0]
+    jmp libfed_input_return
+libfed_input_string:
+    parsetext [FP+0]
+    jmp libfed_input_return
+libfed_input_int:
+    parsei32 [FP+0]
+    jmp libfed_input_return
+libfed_input_uint:
+    parseu32 [FP+0]
+    jmp libfed_input_return
+libfed_input_array_error:
+    outtext (libfed_input_array_message)
+    out8 (libfed_newline)
+    hlt
 
-; PrintArg occupies two words: the value and (array depth << 8) | format.
-; Formats: 1 signed, 2 unsigned, 3 bool, 4 char, 5 string.
+; (value, newline, descriptor)
 print:
     push64 [FP-32]
-    push64 [FP-24]
+    push64 [FP-16]
     call libfed_print_value
     drop 16
-    jnz [FP-16], libfed_print_newline
+    jnz [FP-24], libfed_print_newline
 libfed_print_return:
     setrv64 (libfed_zero)
     ret
@@ -24,7 +70,9 @@ libfed_print_value:
     enter 8
     uge64 [FP+0], [FP-16], (libfed_depth_step)
     jnz [FP+0], libfed_print_array
-    eq64 [FP+0], [FP-16], (libfed_signed)
+    eq64 [FP+0], [FP-16], (libfed_long)
+    jnz [FP+0], libfed_print_signed
+    eq64 [FP+0], [FP-16], (libfed_int)
     jnz [FP+0], libfed_print_signed
     eq64 [FP+0], [FP-16], (libfed_bool)
     jnz [FP+0], libfed_print_bool
@@ -145,10 +193,13 @@ libfed_item_end_quote:
 [section name=literals, bank=Constants, start=0]
 libfed_zero: dq 0
 libfed_one: dq 1
-libfed_signed: dq 1
+libfed_long: dq 1
+libfed_ulong: dq 2
 libfed_bool: dq 3
 libfed_char: dq 4
 libfed_string: dq 5
+libfed_int: dq 6
+libfed_uint: dq 7
 libfed_depth_step: dq 256
 libfed_low_word: dq 0xffffffff
 libfed_word_bits: dq 32
@@ -163,3 +214,8 @@ libfed_single_quote: dq 39
 libfed_double_quote: dq 34
 libfed_null: dd libfed_null_bytes, 4
 libfed_null_bytes: db 110, 117, 108, 108
+; "input: arrays are unsupported"
+libfed_input_array_message: dd libfed_input_array_message_bytes, 29
+libfed_input_array_message_bytes:
+    db 105, 110, 112, 117, 116, 58, 32, 97, 114, 114, 97, 121, 115, 32
+    db 97, 114, 101, 32, 117, 110, 115, 117, 112, 112, 111, 114, 116, 101, 100

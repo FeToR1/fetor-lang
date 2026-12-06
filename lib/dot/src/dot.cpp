@@ -39,7 +39,10 @@ std::string functionText(const Function& function) {
     const auto& name =
         function.displayName.empty() ? function.name : function.displayName;
     std::string label =
-        (function.isConstructor() ? "" : "function: ") + name + '(';
+        (function.isConstructor() ? "" : "function: ") + name;
+    if (function.external && function.external->typeParameter)
+        label += '{' + *function.external->typeParameter + '}';
+    label += '(';
     for (std::size_t i = 0; i < function.parameters.size(); ++i) {
         if (i) label += ", ";
         const auto& parameter = function.parameters[i];
@@ -70,8 +73,14 @@ std::string label(const ConvertOp&) { return "convert"; }
 std::string label(const ArrayOp&) { return "array"; }
 std::string label(const AssignExpr&) { return "operator: ="; }
 std::string label(const AssignOp&) { return "operator: ="; }
-std::string label(const ApplyExpr&) { return "callOrIndexer"; }
-std::string label(const CallOp&) { return "call"; }
+std::string label(const ApplyExpr& call) {
+    return call.typeArgument ? "call{" + call.typeArgument->toString() + '}'
+                             : "callOrIndexer";
+}
+std::string label(const CallOp& call) {
+    return call.typeArgument ? "call{" + call.typeArgument->toString() + '}'
+                             : "call";
+}
 std::string label(const NewExpr& creation) {
     return creation.type ? "new " + creation.type->toString() : "new";
 }

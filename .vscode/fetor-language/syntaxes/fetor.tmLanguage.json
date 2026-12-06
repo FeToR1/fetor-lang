@@ -234,7 +234,7 @@
         },
         "types": {
             "name": "storage.type.fetor",
-            "match": "\\b(?:bool|byte|int|uint|long|ulong|char|string|InputLine|PrintArg)\\b"
+            "match": "\\b(?:bool|byte|int|uint|long|ulong|char|string)\\b"
         },
         "type-names": {
             "patterns": [

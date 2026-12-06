@@ -302,8 +302,7 @@ class Lowerer {
         return result;
     }
     vm::Operand lower(const Op& operation) {
-        if (!operation.type.isInputLine())
-            requireValue(operation.type, operation.location);
+        requireValue(operation.type, operation.location);
         return std::visit(
             [&](const auto& node) { return lower(node, operation); },
             operation.data);
@@ -321,11 +320,6 @@ class Lowerer {
     vm::Operand lower(const ConvertOp& conversion, const Op& operation) {
         auto value = lower(*conversion.value);
         const auto& from = conversion.value->type;
-        if (from.isInputLine()) {
-            emit(vm::SetRV64{std::move(value)}, operation.location);
-            return compute<vm::ParseInput>(
-                operation.location, backend::inputFormat(operation.type));
-        }
         if (from.integerBits() < operation.type.integerBits() &&
             !from.isSignedInteger())
             return value;
@@ -393,30 +387,6 @@ class Lowerer {
         return target;
     }
 
-    std::uint32_t pushArgument(const Op& argument) {
-        if (argument.type.isPrintArg()) {
-            const auto& value = *std::get<ConvertOp>(argument.data).value;
-            auto operand = lower(value);
-            const auto descriptor = backend::printDescriptor(value.type);
-            emit(vm::Push64{std::move(operand)}, argument.location);
-            emit(vm::Push64{constant(descriptor, argument.location)},
-                 argument.location);
-            return 2 * vm::wordSize;
-        }
-        emit(vm::Push64{lower(argument)}, argument.location);
-        return vm::wordSize;
-    }
-
-    std::uint32_t pushArguments(const CallOp& call, std::size_t first,
-                                SourceLocation location, std::uint32_t bytes) {
-        for (std::size_t i = first; i < call.arguments.size(); ++i) {
-            bytes += pushArgument(*call.arguments[i]);
-            if (bytes > vm::bankSize - vm::frameHeaderSize)
-                fail(location, "Call arguments exceed the Data bank");
-        }
-        return bytes;
-    }
-
     vm::FrameSlot objectSlot(vm::Operand value, SourceLocation location) {
         if (const auto* frame = std::get_if<vm::FrameSlot>(&value))
             return *frame;
@@ -427,11 +397,22 @@ class Lowerer {
 
     void invoke(const CallOp& call, SourceLocation location,
                 std::optional<vm::FrameSlot> receiver = {}) {
+        const std::size_t first = call.virtualSlot ? 1 : 0;
         if (call.virtualSlot)
             receiver = objectSlot(lower(*call.arguments.front()), location);
+        const auto count = call.arguments.size() - first + receiver.has_value() +
+                           call.typeArgument.has_value();
+        if (count > (vm::bankSize - vm::frameHeaderSize) / vm::wordSize)
+            fail(location, "Call arguments exceed the Data bank");
         if (receiver) emit(vm::Push64{*receiver}, location);
-        const auto bytes = pushArguments(call, call.virtualSlot ? 1 : 0,
-                                         location, receiver ? vm::wordSize : 0);
+        for (std::size_t i = first; i < call.arguments.size(); ++i) {
+            const auto& argument = *call.arguments[i];
+            emit(vm::Push64{lower(argument)}, argument.location);
+        }
+        if (call.typeArgument)
+            emit(vm::Push64{constant(backend::typeDescriptor(*call.typeArgument),
+                                     location)},
+                 location);
         if (call.virtualSlot) {
             emit(vm::VirtualCall{*receiver,
                                  static_cast<std::uint32_t>(*call.virtualSlot)},
@@ -439,7 +420,9 @@ class Lowerer {
         } else {
             emit(vm::Call{link(call.function, location)}, location);
         }
-        if (bytes) emit(vm::Drop{bytes}, location);
+        if (count)
+            emit(vm::Drop{static_cast<std::uint32_t>(count * vm::wordSize)},
+                 location);
     }
 
     vm::Operand lower(const CallOp& call, const Op& operation) {

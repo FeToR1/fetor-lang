@@ -44,28 +44,6 @@ const char* mnemonic(Arithmetic operation) {
     throw std::logic_error("Unexpected arithmetic operation");
 }
 
-const char* mnemonic(InputFormat format) {
-    switch (format) {
-        case InputFormat::Signed:
-            return "parsei64";
-        case InputFormat::Unsigned:
-            return "parseu64";
-        case InputFormat::Signed32:
-            return "parsei32";
-        case InputFormat::Unsigned32:
-            return "parseu32";
-        case InputFormat::Byte:
-            return "parsebyte";
-        case InputFormat::Boolean:
-            return "parsebool";
-        case InputFormat::Character:
-            return "parsechar";
-        case InputFormat::Text:
-            return "parsetext";
-    }
-    throw std::logic_error("Unexpected input format");
-}
-
 const char* mnemonic(Comparison comparison) {
     switch (comparison) {
         case Comparison::Equal:
@@ -204,10 +182,6 @@ struct AssemblyWriter {
     void operator()(const CheckShift32& instruction) const {
         output << "checkshift32 ";
         operand(instruction.count);
-    }
-    void operator()(const ParseInput& instruction) const {
-        output << mnemonic(instruction.format) << ' ';
-        operand(instruction.target);
     }
     void operator()(const AllocateArray& instruction) const {
         output << "allocarray ";

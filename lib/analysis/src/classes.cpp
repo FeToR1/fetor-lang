@@ -86,15 +86,8 @@ bool Classes::validate(const Type& type, const std::string& source,
         return false;
     }
     bool valid = true;
-    for (const auto& argument : type.arguments()) {
-        if (argument.isLibraryType()) {
-            error(source, location,
-                  "Library ABI types cannot be type arguments");
-            valid = false;
-        } else {
-            valid = validate(argument, source, location, scope) && valid;
-        }
-    }
+    for (const auto& argument : type.arguments())
+        valid = validate(argument, source, location, scope) && valid;
     return valid;
 }
 
@@ -149,6 +142,11 @@ void Classes::checkDefinition(Definition& definition) {
         if (!members.insert(function.name).second)
             error(source, function.location,
                   "Duplicate member '" + function.name + "'");
+        if (function.external && function.external->typeParameter) {
+            error(source, function.location,
+                  "Type parameters require a global external function");
+            continue;
+        }
         if (!function.body && !function.external)
             error(source, function.location,
                   "Method requires a body or an ASM implementation");
@@ -212,15 +210,9 @@ const Function* Classes::addFunction(const Definition& definition,
                 error(*definition.source, parameter.location,
                       "Default value must match the parameter type");
         }
-        if (parameter.type.isLibraryType())
-            error(*definition.source, parameter.location,
-                  "Library ABI types cannot be member parameters");
         signature->parameters.push_back(std::move(parameter));
     }
     signature->returnType = substitute(result, owner);
-    if (signature->returnType.isLibraryType())
-        error(*definition.source, signature->location,
-              "Library ABI types cannot be member results");
     if (declaration) signature->external = declaration->external;
     std::unique_ptr<Expression> implicitBaseCall;
     if (hasParent && !baseCall) {
@@ -293,9 +285,6 @@ const ConcreteClass* Classes::resolve(const Type& type,
                   "Field '" + field.name +
                       "' conflicts with an inherited member");
         field.type = substitute(field.type, type);
-        if (field.type.isLibraryType())
-            error(*definition.source, field.location,
-                  "Library ABI types cannot be fields");
         concrete.fields.push_back({std::move(field), syntax.name});
     }
     for (const auto& method : syntax.methods) {

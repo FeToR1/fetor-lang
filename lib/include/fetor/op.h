@@ -51,6 +51,7 @@ struct CallOp {
     std::string function;
     std::vector<OpPtr> arguments;  // Receiver first for methods and base calls.
     std::optional<std::size_t> virtualSlot;
+    std::optional<Type> typeArgument;
 };
 struct ObjectOp {
     CallOp constructor;  // Allocation supplies self.

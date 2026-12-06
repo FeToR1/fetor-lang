@@ -97,7 +97,7 @@ Payload assembleMetadata(const Program& program, const std::string& listing) {
 }
 
 void checkMetadata(bool optimized) {
-    const auto analysis = analyzeFiles({"examples/debug/arrays.fed"});
+    const auto analysis = analyzeFiles({"examples/debug/arrays.fed", "vm/io.fed"});
     const auto program = compile(analysis, optimized);
     const auto assembly = listing(program);
     const auto payload = assembleMetadata(program, assembly);
@@ -191,7 +191,8 @@ void checkContainer() {
     rejects([&] { readSection(binary, "abc"); });
 }
 void checkClassMetadata() {
-    const auto program = compile(analyzeFiles({"examples/classes.fed"}), true);
+    const auto program =
+        compile(analyzeFiles({"examples/classes.fed", "vm/io.fed"}), true);
     const auto payload = assembleMetadata(program, listing(program));
     const auto info = DebugInfo::decode(payload.bytes);
     const auto address = payload.labels.at(program.methodTables.front().label);

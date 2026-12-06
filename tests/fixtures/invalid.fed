@@ -1,6 +1,3 @@
-declare function print(value as PrintArg, newline as bool = true) as int lib "libfed.asm"
-declare function read() as InputLine lib "libfed.asm"
-
 function missingResult() as int
     if true then 1 end if
 end function
@@ -75,5 +72,8 @@ class BadResult
 end class
 
 function missingArrayContext() as int new(1); 0 end function
-function missingInputContext() as int print(read()); 0 end function
+function missingInputContext() as int print(input()); 0 end function
+function invalidInputType() as int input{Box{int}}(); 0 end function
+declare function pair{T}(left as T, right as T) as int lib "libfed.asm"
+function conflictingTypes() as int pair(1, true) end function
 function valid() as int 0 end function

@@ -52,18 +52,6 @@ vm::ConstantValue literalValue(const Op& operation, const std::string& source) {
     return parseInteger(spelling).value;
 }
 
-vm::InputFormat inputFormat(const Type& type) {
-    using F = vm::InputFormat;
-    if (type.isScalar(TypeKind::Int)) return F::Signed32;
-    if (type.isScalar(TypeKind::UInt)) return F::Unsigned32;
-    if (type.isSignedInteger()) return F::Signed;
-    if (type.isScalar(TypeKind::Byte)) return F::Byte;
-    if (type.isScalar(TypeKind::Bool)) return F::Boolean;
-    if (type.isScalar(TypeKind::Char)) return F::Character;
-    if (type.isScalar(TypeKind::String)) return F::Text;
-    return F::Unsigned;
-}
-
 vm::IntegerFormat integerFormat(const Type& type) {
     if (type.isScalar(TypeKind::Byte)) return vm::IntegerFormat::Byte;
     if (type.isScalar(TypeKind::Int)) return vm::IntegerFormat::Signed32;
@@ -71,16 +59,19 @@ vm::IntegerFormat integerFormat(const Type& type) {
     throw std::logic_error("Expected an integer narrower than 64 bits");
 }
 
-std::uint64_t printDescriptor(Type type) {
-    // Shared with vm/libfed.asm: one byte for scalar format, then array depth.
+std::uint64_t typeDescriptor(Type type) {
+    // External ABI: the low byte identifies the scalar, higher bits count
+    // array layers. Each array's rank is stored in its runtime header.
     const std::uint64_t depth = type.arrayRanks.size();
     type.arrayRanks.clear();
-    std::uint64_t format = 2;  // Unsigned integer
-    if (type.isSignedInteger()) format = 1;
-    if (type.isScalar(TypeKind::Bool)) format = 3;
-    if (type.isScalar(TypeKind::Char)) format = 4;
-    if (type.isScalar(TypeKind::String)) format = 5;
-    return (depth << 8) | format;
+    std::uint64_t code = 1;
+    for (const auto kind : {TypeKind::Long, TypeKind::ULong, TypeKind::Bool,
+                            TypeKind::Char, TypeKind::String, TypeKind::Int,
+                            TypeKind::UInt, TypeKind::Byte}) {
+        if (type.isScalar(kind)) return (depth << 8) | code;
+        ++code;
+    }
+    throw std::logic_error("Expected a built-in external type argument");
 }
 
 vm::Comparison comparison(BinaryOperator operation, const Type& type) {
