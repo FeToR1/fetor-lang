@@ -150,8 +150,8 @@ using InstructionData =
     std::variant<Initialize, SetFP, Arithmetic64, Compare64, Jump,
                  JumpIfNonzero, Call, Enter, Return, GetRV64, Push64, Drop,
                  SetRV64, Move64, Negate64, BitNot64, ConvertInteger,
-                 CheckShift32, AllocateArray, ArrayAddress,
-                 AllocateObject, FieldAddress, VirtualCall, Halt>;
+                 CheckShift32, AllocateArray, ArrayAddress, AllocateObject,
+                 FieldAddress, VirtualCall, Halt>;
 
 using ExpressionId =
     std::size_t;  // Index in the containing function's expressions.

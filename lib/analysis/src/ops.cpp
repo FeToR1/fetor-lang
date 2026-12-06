@@ -101,7 +101,8 @@ struct LowerExpression {
             const auto& member = std::get<MemberExpr>(apply.base->data);
             args.insert(args.begin(), ops.build(*member.object));
         }
-        auto operation = call(*method.signature, std::move(args), 0, method.slot);
+        auto operation =
+            call(*method.signature, std::move(args), 0, method.slot);
         operation.typeArgument = method.typeArgument;
         return operation;
     }
@@ -138,8 +139,7 @@ struct LowerExpression {
 OpPtr OpBuilder::build(const Expression& expression) const {
     const auto& info = types_.expressions.at(&expression);
     auto result = std::make_unique<Op>(
-        expression.location,
-        info.type,
+        expression.location, info.type,
         std::visit(LowerExpression{*this, info, expression.location},
                    expression.data));
     if (const auto conversion = types_.conversions.find(&expression);

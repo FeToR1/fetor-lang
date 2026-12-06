@@ -97,7 +97,8 @@ Payload assembleMetadata(const Program& program, const std::string& listing) {
 }
 
 void checkMetadata(bool optimized) {
-    const auto analysis = analyzeFiles({"examples/debug/arrays.fed", "vm/io.fed"});
+    const auto analysis =
+        analyzeFiles({"examples/debug/arrays.fed", "vm/io.fed"});
     const auto program = compile(analysis, optimized);
     const auto assembly = listing(program);
     const auto payload = assembleMetadata(program, assembly);

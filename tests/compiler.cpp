@@ -9,10 +9,9 @@ using namespace fetor;
 using namespace fetor::test;
 
 void checkLanguage() {
-    const auto examples =
-        analyzeFiles({"examples/basics.fed", "examples/arrays.fed",
-                      "examples/control_flow.fed", "examples/io.fed",
-                      "vm/io.fed"});
+    const auto examples = analyzeFiles(
+        {"examples/basics.fed", "examples/arrays.fed",
+         "examples/control_flow.fed", "examples/io.fed", "vm/io.fed"});
     require(examples.errors.empty(), "The language examples must type-check");
     const auto& file = examples.files.front();
     std::ostringstream graphs;
@@ -119,8 +118,8 @@ void checkClasses() {
 }
 
 void checkCodegen() {
-    const auto repl =
-        analyzeFiles({"examples/main.fed", "examples/fibonacci.fed", "vm/io.fed"});
+    const auto repl = analyzeFiles(
+        {"examples/main.fed", "examples/fibonacci.fed", "vm/io.fed"});
     const auto raw = compile(repl, false);
     auto optimized = compile(repl, true);
     const auto assembly = listing(optimized);

@@ -147,8 +147,9 @@ class TypeChecker : public Visitor {
         for (const auto& [expression, name] : contextual_) {
             const auto found = types_.find(expression);
             if (found == types_.end() || found->second.type == Type{})
-                error(*expression, "Cannot infer type of " + name +
-                                       "(): provide a typed context or an explicit type");
+                error(*expression,
+                      "Cannot infer type of " + name +
+                          "(): provide a typed context or an explicit type");
         }
         return parameters;
     }
@@ -353,13 +354,15 @@ class TypeChecker : public Visitor {
                     continue;
                 }
                 if (type && *type != actual->type) {
-                    error(expression, "Conflicting type arguments inferred for '" +
-                                          function.name + "'");
+                    error(expression,
+                          "Conflicting type arguments inferred for '" +
+                              function.name + "'");
                     return std::nullopt;
                 }
                 type = actual->type;
             }
-            if (!type && returnsTypeParameter && expected && *expected != Type{})
+            if (!type && returnsTypeParameter && expected &&
+                *expected != Type{})
                 type = *expected;
             if (!type) {
                 checkArguments(apply.arguments, function, 0, expression);
@@ -601,15 +604,16 @@ class TypeChecker : public Visitor {
             if (function.external && function.external->typeParameter)
                 return inferExternalCall(function, apply, expression, expected);
             if (apply.typeArgument) {
-                error(expression, "'" + function.name +
-                                      "' does not take a type argument");
+                error(expression,
+                      "'" + function.name + "' does not take a type argument");
                 return std::nullopt;
             }
             checkArguments(apply.arguments, function, 0, expression);
             return Value{function.returnType, Value::Call{&function, {}, {}}};
         }
         if (apply.typeArgument) {
-            error(expression, "Only global external functions take type arguments");
+            error(expression,
+                  "Only global external functions take type arguments");
             return std::nullopt;
         }
         if (const auto* member = std::get_if<MemberExpr>(&base.data)) {

@@ -65,9 +65,9 @@ std::uint64_t typeDescriptor(Type type) {
     const std::uint64_t depth = type.arrayRanks.size();
     type.arrayRanks.clear();
     std::uint64_t code = 1;
-    for (const auto kind : {TypeKind::Long, TypeKind::ULong, TypeKind::Bool,
-                            TypeKind::Char, TypeKind::String, TypeKind::Int,
-                            TypeKind::UInt, TypeKind::Byte}) {
+    for (const auto kind :
+         {TypeKind::Long, TypeKind::ULong, TypeKind::Bool, TypeKind::Char,
+          TypeKind::String, TypeKind::Int, TypeKind::UInt, TypeKind::Byte}) {
         if (type.isScalar(kind)) return (depth << 8) | code;
         ++code;
     }

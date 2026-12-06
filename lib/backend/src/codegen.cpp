@@ -400,8 +400,8 @@ class Lowerer {
         const std::size_t first = call.virtualSlot ? 1 : 0;
         if (call.virtualSlot)
             receiver = objectSlot(lower(*call.arguments.front()), location);
-        const auto count = call.arguments.size() - first + receiver.has_value() +
-                           call.typeArgument.has_value();
+        const auto count = call.arguments.size() - first +
+                           receiver.has_value() + call.typeArgument.has_value();
         if (count > (vm::bankSize - vm::frameHeaderSize) / vm::wordSize)
             fail(location, "Call arguments exceed the Data bank");
         if (receiver) emit(vm::Push64{*receiver}, location);
@@ -410,8 +410,8 @@ class Lowerer {
             emit(vm::Push64{lower(argument)}, argument.location);
         }
         if (call.typeArgument)
-            emit(vm::Push64{constant(backend::typeDescriptor(*call.typeArgument),
-                                     location)},
+            emit(vm::Push64{constant(
+                     backend::typeDescriptor(*call.typeArgument), location)},
                  location);
         if (call.virtualSlot) {
             emit(vm::VirtualCall{*receiver,

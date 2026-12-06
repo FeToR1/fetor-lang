@@ -38,8 +38,7 @@ std::string escapeDot(const std::string& text) {
 std::string functionText(const Function& function) {
     const auto& name =
         function.displayName.empty() ? function.name : function.displayName;
-    std::string label =
-        (function.isConstructor() ? "" : "function: ") + name;
+    std::string label = (function.isConstructor() ? "" : "function: ") + name;
     if (function.external && function.external->typeParameter)
         label += '{' + *function.external->typeParameter + '}';
     label += '(';
