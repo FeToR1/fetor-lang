@@ -20,7 +20,8 @@ namespace fs = std::filesystem;
 
 constexpr const char* usage =
     "Usage: fetor [--ast | --asm file] [--cfg] [--no-opt] [-o directory] "
-    "<input.fed>...\n";
+    "<input.fed>...\n"
+    "With --ast, the default output directory is build/ast.\n";
 
 struct Options {
     std::vector<fs::path> inputs;
@@ -233,8 +234,10 @@ int main(int argc, char* argv[]) {
 
         auto input = readFiles(options.inputs);
         if (options.ast) {
-            const bool written =
-                writeAsts(input.files, options.outputDirectory, outputs);
+            const auto directory = options.outputDirectory.empty()
+                                       ? fs::path("build") / "ast"
+                                       : options.outputDirectory;
+            const bool written = writeAsts(input.files, directory, outputs);
             return input.success && written ? 0 : 1;
         }
         auto analysis = fetor::analyze(std::move(input.files));
