@@ -67,7 +67,7 @@ function privateField(a as Hidden) as int a.x end function
 class Left extends Right end class
 class Right extends Left end class
 
-class Box<T> end class
+class Box{T} end class
 function missingTypeArgument() as int dim a as Box 0 end function
 
 class BadResult

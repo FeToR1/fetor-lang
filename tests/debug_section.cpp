@@ -198,7 +198,7 @@ void checkClassMetadata() {
     const auto& object = info.classes.at(address);
     require(
         info.instructions.back().end == payload.codeEnd &&
-            object.type.name() == "Truck<int>" && object.fields.size() == 2 &&
+            object.type.name() == "Truck{int}" && object.fields.size() == 2 &&
             object.fields[0].name == "id" &&
             object.fields[0].type.name() == "int" &&
             object.fields[1].name == "capacity",

@@ -128,12 +128,12 @@ class Type {
         const auto* name = std::get_if<std::string>(&base_);
         std::string result = name ? *name : spelling(std::get<TypeKind>(base_));
         if (!arguments_.empty()) {
-            result += '<';
+            result += '{';
             for (std::size_t i = 0; i < arguments_.size(); ++i) {
                 if (i) result += ", ";
                 result += arguments_[i].toString();
             }
-            result += '>';
+            result += '}';
         }
         for (const auto rank : arrayRanks)
             result += '(' + std::string(rank - 1, ',') + ')';

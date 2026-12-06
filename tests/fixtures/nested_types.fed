@@ -1,16 +1,16 @@
-class Box<T>
+class Box{T}
     dim value as T
 end class
-class Child extends Box<int>
+class Child extends Box{int}
 end class
 function array(value as int) as int
     value >> 1
 end function
 function main() as int
-    dim outer as Box<Box<int>>
-    dim values as Box<int>()
+    dim outer as Box{Box{int}}
+    dim values as Box{int}()
     dim child as Child
-    outer = new Box<Box<int>>();
+    outer = new Box{Box{int}}();
     values = new(1);
     child = new();
     values(0) = child;

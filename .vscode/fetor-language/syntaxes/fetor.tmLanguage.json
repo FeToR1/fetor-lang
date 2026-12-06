@@ -43,6 +43,9 @@
             "include": "#applications"
         },
         {
+            "include": "#type-arguments"
+        },
+        {
             "include": "#punctuation"
         },
         {
@@ -109,17 +112,17 @@
                     "name": "entity.name.type.class.fetor"
                 }
             },
-            "end": "(?![ \\t]*<)",
+            "end": "(?![ \\t]*\\{)",
             "patterns": [
                 {
                     "name": "meta.type.parameters.fetor",
-                    "begin": "[ \\t]*(<)",
+                    "begin": "[ \\t]*(\\{)",
                     "beginCaptures": {
                         "1": {
                             "name": "punctuation.definition.typeparameters.begin.fetor"
                         }
                     },
-                    "end": "(>)|(?=$)",
+                    "end": "(\\})|(?=$)",
                     "endCaptures": {
                         "1": {
                             "name": "punctuation.definition.typeparameters.end.fetor"
@@ -151,7 +154,7 @@
                     ]
                 }
             },
-            "end": "(?![ \\t]*<)",
+            "end": "(?![ \\t]*\\{)",
             "patterns": [
                 {
                     "include": "#type-arguments"
@@ -160,13 +163,13 @@
         },
         "type-arguments": {
             "name": "meta.type.arguments.fetor",
-            "begin": "[ \\t]*(<)",
+            "begin": "[ \\t]*(\\{)",
             "beginCaptures": {
                 "1": {
                     "name": "punctuation.definition.typeparameters.begin.fetor"
                 }
             },
-            "end": "(>)|(?=;|\\b(?:end|function|constructor|dim)\\b)",
+            "end": "(\\})|(?=;|\\b(?:end|function|constructor|dim)\\b)",
             "endCaptures": {
                 "1": {
                     "name": "punctuation.definition.typeparameters.end.fetor"
@@ -178,6 +181,9 @@
                 },
                 {
                     "include": "#type-arguments"
+                },
+                {
+                    "include": "#keywords"
                 },
                 {
                     "include": "#type-names"
@@ -251,7 +257,7 @@
         },
         "applications": {
             "name": "entity.name.function.fetor",
-            "match": "\\b[a-zA-Z_][a-zA-Z_0-9]*(?=[ \\t]*\\()"
+            "match": "\\b[a-zA-Z_][a-zA-Z_0-9]*(?=[ \\t]*[({])"
         },
         "operators": {
             "patterns": [

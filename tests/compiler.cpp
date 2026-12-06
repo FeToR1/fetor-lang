@@ -97,7 +97,7 @@ void checkClasses() {
             "The same type shares a method table");
     const auto& table = program.methodTables.front();
     require(
-        table.type.toString() == "Truck<int>" && table.fields.size() == 2 &&
+        table.type.toString() == "Truck{int}" && table.fields.size() == 2 &&
             table.fields[0].name == "id" &&
             table.fields[1].name == "capacity" && table.methods.size() == 2 &&
             assembly.find("vcall ") != std::string::npos &&
@@ -109,7 +109,7 @@ void checkClasses() {
     const auto nestedProgram = compile(nested, true);
     require(nestedProgram.methodTables.size() == 2 &&
                 listing(nestedProgram).find("sar64 ") != std::string::npos,
-            "Nested type arguments and an adjacent >> must both compile");
+            "Nested type arguments and right shifts must both compile");
 }
 
 void checkCodegen() {

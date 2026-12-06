@@ -69,6 +69,8 @@ BinaryOperator binaryOperatorOf(const antlr4::Token* token) {
             return BinaryOperator::GreaterEqual;
         case Parser::SHIFT_LEFT:
             return BinaryOperator::ShiftLeft;
+        case Parser::SHIFT_RIGHT:
+            return BinaryOperator::ShiftRight;
         case Parser::PLUS:
             return BinaryOperator::Add;
         case Parser::MINUS:
@@ -199,22 +201,16 @@ ExprPtr buildExpression(Context* context) {
     auto result =
         buildExpression(static_cast<Context*>(context->children.front()));
     for (std::size_t i = 1; i < context->children.size(); i += 2) {
-        auto* shift =
-            dynamic_cast<Parser::ShiftOperatorContext*>(context->children[i]);
         auto* token =
-            shift
-                ? shift->getStart()
-                : static_cast<antlr4::tree::TerminalNode*>(context->children[i])
-                      ->getSymbol();
+            static_cast<antlr4::tree::TerminalNode*>(context->children[i])
+                ->getSymbol();
         auto right =
             buildExpression(static_cast<Context*>(context->children[i + 1]));
         if (token->getType() == Parser::ASSIGN) {
             result = makeExpression(
                 token, AssignExpr{std::move(result), std::move(right)});
         } else {
-            const auto kind = shift && shift->rightShift()
-                                  ? BinaryOperator::ShiftRight
-                                  : binaryOperatorOf(token);
+            const auto kind = binaryOperatorOf(token);
             if (auto* chain = std::get_if<ChainExpr>(&result->data);
                 chain && chain->operation == kind)
                 chain->rest.push_back(std::move(right));

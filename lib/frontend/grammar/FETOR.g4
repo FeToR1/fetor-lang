@@ -1,7 +1,7 @@
 grammar FETOR;
 
 @lexer::members {
-    std::size_t parenthesisDepth_ = 0;
+    std::size_t groupingDepth_ = 0;
 }
 
 program: NEWLINE* (sourceItem NEWLINE*)* EOF;
@@ -9,7 +9,7 @@ program: NEWLINE* (sourceItem NEWLINE*)* EOF;
 sourceItem: functionDecl | classDecl;
 functionDecl: FUNCTION funcSignature functionBody?
             | DECLARE FUNCTION funcSignature LIB STRING_LIT (ALIAS STRING_LIT)?;
-classDecl: CLASS IDENTIFIER (LT identifierList GT)? (EXTENDS namedType)?
+classDecl: CLASS IDENTIFIER (LBRACE identifierList RBRACE)? (EXTENDS namedType)?
            NEWLINE* (classMember NEWLINE*)* END CLASS;
 classMember: (PUBLIC | PRIVATE)? (functionDecl | variableDecl)
            | constructorDecl;
@@ -55,13 +55,7 @@ bitwiseXorExpr: bitwiseAndExpr (BIT_XOR bitwiseAndExpr)*;
 bitwiseAndExpr: equalityExpr (BIT_AND equalityExpr)*;
 equalityExpr: relationalExpr ((EQ | NEQ) relationalExpr)*;
 relationalExpr: shiftExpr ((LT | LE | GT | GE) shiftExpr)*;
-shiftExpr: additiveExpr (shiftOperator additiveExpr)*;
-// In a type, consecutive '>' tokens close individual argument lists.
-shiftOperator: SHIFT_LEFT | rightShift;
-rightShift: first=GT second=GT {
-    if ($first->getStopIndex() + 1 != $second->getStartIndex())
-        notifyErrorListeners($second, "Write the right shift as '>>' without spaces", {});
-};
+shiftExpr: additiveExpr ((SHIFT_LEFT | SHIFT_RIGHT) additiveExpr)*;
 additiveExpr: multiplicativeExpr ((PLUS | MINUS) multiplicativeExpr)*;
 multiplicativeExpr: unaryExpr ((MULT | DIV | FLOOR_DIV | MOD) unaryExpr)*;
 unaryExpr: (PLUS | MINUS | NOT | BIT_NOT) unaryExpr | postfixExpr;
@@ -78,7 +72,7 @@ typeRef
     | namedType                # CustomTypeRef
     ;
 
-namedType: IDENTIFIER (LT typeRef (',' typeRef)* GT)?;
+namedType: IDENTIFIER (LBRACE typeRef (',' typeRef)* RBRACE)?;
 
 builtinType: BOOL | BYTE | INT | UINT | LONG | ULONG | CHAR | STRING | INPUT_LINE | PRINT_ARG;
 
@@ -130,8 +124,10 @@ fragment INTEGER_SUFFIX: [uU] [lL]? | [lL] [uU]?;
 STRING_LIT: '"' ( '\\' . | ~["\\] )* '"';
 CHAR_LIT: '\'' ~['] '\'';
 
-LPAREN: '(' { ++parenthesisDepth_; };
-RPAREN: ')' { if (parenthesisDepth_ > 0) --parenthesisDepth_; };
+LPAREN: '(' { ++groupingDepth_; };
+RPAREN: ')' { if (groupingDepth_ > 0) --groupingDepth_; };
+LBRACE: '{' { ++groupingDepth_; };
+RBRACE: '}' { if (groupingDepth_ > 0) --groupingDepth_; };
 
 PLUS: '+';
 MINUS: '-';
@@ -149,6 +145,7 @@ GT: '>';
 GE: '>=';
 
 SHIFT_LEFT: '<<';
+SHIFT_RIGHT: '>>';
 BIT_AND: '&';
 BIT_OR: '|';
 BIT_XOR: '^';
@@ -160,8 +157,8 @@ NOT: '!';
 
 IDENTIFIER: [a-zA-Z_][a-zA-Z_0-9]*;
 
-// Newlines delimit expressions unless an enclosing pair of parentheses continues them.
-NEWLINE: '\r'? '\n' { if (parenthesisDepth_ > 0) skip(); };
+// Parentheses and type argument lists can continue across lines.
+NEWLINE: '\r'? '\n' { if (groupingDepth_ > 0) skip(); };
 WS: [ \t]+ -> skip;
 
 COMMENT: '#' ~[\r\n]* -> skip;
