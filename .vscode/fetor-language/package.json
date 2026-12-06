@@ -2,7 +2,7 @@
     "name": "fetor-language",
     "displayName": "FETOR Language",
     "description": "TextMate syntax highlighting and editing configuration for FETOR (.fed).",
-    "version": "0.1.4",
+    "version": "0.1.5",
     "publisher": "fetor-local",
     "engines": {
         "vscode": "^1.85.0"
@@ -14,6 +14,9 @@
         "breakpoints": [
             {
                 "language": "fetor"
+            },
+            {
+                "language": "fetor-asm"
             }
         ],
         "languages": [
@@ -27,6 +30,12 @@
                     ".fed"
                 ],
                 "configuration": "./language-configuration.json"
+            },
+            {
+                "id": "fetor-asm",
+                "aliases": [
+                    "FETOR Assembly"
+                ]
             }
         ],
         "grammars": [

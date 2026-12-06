@@ -1,5 +1,8 @@
 {
     "debug.allowBreakpointsEverywhere": false,
+    "files.associations": {
+        "*.asm": "fetor-asm"
+    },
     "C_Cpp.default.compileCommands": [
         "${workspaceFolder}/build/compile_commands.json"
     ],

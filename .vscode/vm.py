@@ -18,6 +18,7 @@ from mi_bridge import MiBridge
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build/vm"
 TIMEOUT, POLL, STARTUP, ASSEMBLY = 30, 2, 45, 120
+MI_STARTUP = 90
 ASSEMBLY_QUERY = 10
 GUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 
@@ -267,7 +268,7 @@ class Remote:
         args = [
             "-il" if debug else "-ib",
             "-q",
-            "-w",
+            *([] if gdb_compat else ["-w"]),
             "-s",
             name,
             "definitionFile",
@@ -356,6 +357,10 @@ class Remote:
                 elapsed = time.monotonic() - started
                 if (not task or state == "Starting") and elapsed >= STARTUP:
                     raise TimeoutError("Timed out starting the remote VM")
+                if bridge is not None and not bridge.ready and elapsed >= MI_STARTUP:
+                    raise TimeoutError(
+                        "RemoteTasks started the VM but sent no debugger prompt"
+                    )
                 if state and elapsed >= notice:
                     self.log(
                         f"Task {task} is active; it may be computing or waiting for input"

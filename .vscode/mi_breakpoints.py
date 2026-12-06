@@ -136,6 +136,10 @@ class Breakpoints:
             body = re.sub(_NUMBER, b'number="' + number + b'"', point.native, count=1)
             if not value(body, b"type"):
                 body = b'{type="breakpoint",' + body[1:]
+            # cppdbg needs a full source location to bind a line breakpoint.
+            file = re.search(rb"\bfile=(" + _STRING + rb")", body)
+            if file and not re.search(rb"\bfullname=" + _STRING, body):
+                body = body[:-1] + b",fullname=" + file[1] + b"}"
             return re.sub(
                 rb'\benabled="[yn]"', b'enabled="' + state + b'"', body, count=1
             )
@@ -203,7 +207,9 @@ class Breakpoints:
         args = re.findall(_STRING + rb"|\S+", arguments)
         if not args:
             return None
-        if re.search(rb'\.fed:[0-9]+"?$', args[-1], re.IGNORECASE):
+        if self.lookup is not None and re.search(
+            rb'\.fed:[0-9]+"?$', args[-1], re.IGNORECASE
+        ):
             location = (
                 json.loads(args[-1]) if args[-1].startswith(b'"') else args[-1].decode()
             )

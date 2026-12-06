@@ -7,7 +7,9 @@ from queue import Empty, Queue
 import re
 import subprocess
 import sys
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
+
+from mi_breakpoints import Breakpoints, COMMANDS
 
 SYMBOL_COMMANDS = {
     b"-stack-list-frames",
@@ -34,16 +36,14 @@ class MiBridge:
         self.remote = remote
         self.replies = Queue()
         self.output_lock = Lock()
+        self.ready = False
+        self.startup_finished = Event()
         self.stop = self.last_stop = 0
         self.source_frame = False
-        self.breakpoints = None
-        self.breakpoint_commands = set()
+        lookup = self.line_addresses if source_breakpoints else None
+        self.breakpoints = Breakpoints(self.remote_reply, lookup)
         self.symbol_commands = SYMBOL_COMMANDS
         if source_breakpoints:
-            from mi_breakpoints import Breakpoints, COMMANDS
-
-            self.breakpoints = Breakpoints(self.remote_reply, self.line_addresses)
-            self.breakpoint_commands = COMMANDS
             self.symbol_commands = SYMBOL_COMMANDS | {b"-symbol-list-lines"}
         self.symbols = None
         inspector = (
@@ -72,6 +72,9 @@ class MiBridge:
     def forward_replies(self):
         try:
             for line in self.remote.stdout:
+                if line.strip() == b"(gdb)":
+                    self.ready = True
+                    self.startup_finished.set()
                 # RemoteTasks may report the wrong token for an unknown command.
                 if unknown := UNKNOWN_COMMAND_REPLY.fullmatch(line.rstrip(b"\r\n")):
                     line = (
@@ -86,8 +89,7 @@ class MiBridge:
                 if line.startswith(b"*stopped"):
                     self.last_stop += 1
                     self.stop = 0 if b'reason="exited' in line else self.last_stop
-                    if self.breakpoints is not None:
-                        line, self.source_frame = self.breakpoints.stopped(line)
+                    line, self.source_frame = self.breakpoints.stopped(line)
                 elif re.match(rb"^\d*\^running\b|^\*running\b", line):
                     self.stop = 0
                     self.source_frame = False
@@ -101,16 +103,20 @@ class MiBridge:
         except BrokenPipeError:
             pass
         finally:
+            self.startup_finished.set()
             self.replies.put(None)
 
     def forward_commands(self, source):
         try:
             with source, self.remote.stdin:
+                self.startup_finished.wait()
+                if not self.ready:
+                    return
                 for line in source:
                     request = line.lstrip(b"0123456789")
                     command = request.split(maxsplit=1)
                     if command:
-                        if command[0] in self.breakpoint_commands:
+                        if command[0] in COMMANDS:
                             reply = self.breakpoints.reply(request)
                             if reply is not None:
                                 token = line[: len(line) - len(request)]
