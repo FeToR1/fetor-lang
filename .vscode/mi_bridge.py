@@ -1,5 +1,6 @@
 """Keep RemoteTasks MI streaming and answer symbol queries through fetor-inspect."""
 
+import json
 import os
 from pathlib import Path
 from queue import Empty, Queue
@@ -22,14 +23,28 @@ SYMBOL_COMMANDS = {
     b"-var-update",
 }
 QUERY_TOKEN = b"900000001"
+UNKNOWN_COMMAND_REPLY = re.compile(
+    rb"\d*\^(?:done|error),(?P<message>msg=\"Unknown command "
+    rb"'(?P<token>\d*)-[\w-]+'\.\")"
+)
 
 
 class MiBridge:
-    def __init__(self, remote, binary, root):
+    def __init__(self, remote, binary, root, *, source_breakpoints=False):
         self.remote = remote
         self.replies = Queue()
         self.output_lock = Lock()
         self.stop = self.last_stop = 0
+        self.source_frame = False
+        self.breakpoints = None
+        self.breakpoint_commands = set()
+        self.symbol_commands = SYMBOL_COMMANDS
+        if source_breakpoints:
+            from mi_breakpoints import Breakpoints, COMMANDS
+
+            self.breakpoints = Breakpoints(self.remote_reply, self.line_addresses)
+            self.breakpoint_commands = COMMANDS
+            self.symbol_commands = SYMBOL_COMMANDS | {b"-symbol-list-lines"}
         self.symbols = None
         inspector = (
             Path(root)
@@ -57,14 +72,25 @@ class MiBridge:
     def forward_replies(self):
         try:
             for line in self.remote.stdout:
+                # RemoteTasks may report the wrong token for an unknown command.
+                if unknown := UNKNOWN_COMMAND_REPLY.fullmatch(line.rstrip(b"\r\n")):
+                    line = (
+                        unknown["token"]
+                        + b'^error,code="undefined-command",'
+                        + unknown["message"]
+                        + b"\n"
+                    )
                 if line.startswith(QUERY_TOKEN + b"^"):
                     self.replies.put(line)
                     continue
                 if line.startswith(b"*stopped"):
                     self.last_stop += 1
                     self.stop = 0 if b'reason="exited' in line else self.last_stop
+                    if self.breakpoints is not None:
+                        line, self.source_frame = self.breakpoints.stopped(line)
                 elif re.match(rb"^\d*\^running\b|^\*running\b", line):
                     self.stop = 0
+                    self.source_frame = False
                 # The server uses result= for -list-features.
                 if (
                     re.match(rb"^\d*\^done,result=\[", line)
@@ -81,13 +107,17 @@ class MiBridge:
         try:
             with source, self.remote.stdin:
                 for line in source:
-                    command = line.lstrip(b"0123456789").split(maxsplit=1)
-                    if (
-                        command
-                        and command[0] in SYMBOL_COMMANDS
-                        and self.symbol_reply(line)
-                    ):
-                        continue
+                    request = line.lstrip(b"0123456789")
+                    command = request.split(maxsplit=1)
+                    if command:
+                        if command[0] in self.breakpoint_commands:
+                            reply = self.breakpoints.reply(request)
+                            if reply is not None:
+                                token = line[: len(line) - len(request)]
+                                self.emit(token + reply + b"\n(gdb)\n")
+                                continue
+                        if command[0] in self.symbol_commands and self.symbol_reply(line):
+                            continue
                     self.send(line)
         except (BrokenPipeError, OSError):
             pass
@@ -96,29 +126,56 @@ class MiBridge:
         self.remote.stdin.write(line)
         self.remote.stdin.flush()
 
-    def symbol_reply(self, line):
+    def remote_reply(self, command):
+        self.send(QUERY_TOKEN + command.rstrip() + b"\n")
+        try:
+            result = self.replies.get(timeout=30)
+        except Empty as error:
+            raise RuntimeError("Timed out waiting for the VM debugger") from error
+        if result is None:
+            raise RuntimeError("The VM debugger disconnected")
+        return result[len(QUERY_TOKEN) :].rstrip()
+
+    def line_addresses(self, source, line):
+        file = json.dumps(source.as_posix(), ensure_ascii=False).encode("utf-8")
+        reply = self.symbol_response(
+            b"-fetor-line-addresses " + file + b" " + str(line).encode() + b"\n"
+        )
+        if reply is None:
+            raise RuntimeError("Source breakpoints need fetor-inspect and fetor_debug")
+        if reply.startswith(b"^error,msg="):
+            raise RuntimeError(json.loads(reply.removeprefix(b"^error,msg=")))
+        if not reply.startswith(b"^done,fullname="):
+            raise RuntimeError("FETOR inspector did not return instruction addresses")
+        file, _, addresses = reply.removeprefix(b"^done,fullname=").rpartition(
+            b",addresses="
+        )
+        return Path(json.loads(file)), tuple(int(pc, 16) for pc in json.loads(addresses))
+
+    def symbol_response(self, line):
         symbols = self.symbols
         if symbols is None or symbols.poll() is not None:
-            return False
+            return None
         try:
-            symbols.stdin.write(str(self.stop).encode() + b" " + line)
+            frame = b"fed " if self.source_frame else b""
+            symbols.stdin.write(str(self.stop).encode() + b" " + frame + line)
             symbols.stdin.flush()
             for reply in symbols.stdout:
                 if not reply.startswith(b"?"):
-                    if reply.strip() == b".":
-                        return False
-                    self.emit(reply + b"(gdb)\n")
-                    return True
-                self.send(QUERY_TOKEN + reply[1:])
-                result = self.replies.get(timeout=30)
-                if result is None:
-                    return False
-                symbols.stdin.write(result)
+                    return None if reply.strip() == b"." else reply.rstrip()
+                symbols.stdin.write(self.remote_reply(reply[1:]) + b"\n")
                 symbols.stdin.flush()
-        except (BrokenPipeError, Empty):
+        except (BrokenPipeError, RuntimeError):
             if symbols.poll() is None:
                 symbols.kill()
-        return False
+        return None
+
+    def symbol_reply(self, line):
+        reply = self.symbol_response(line)
+        if reply is None:
+            return False
+        self.emit(reply + b"\n(gdb)\n")
+        return True
 
     def close(self):
         if self.symbols is not None:
