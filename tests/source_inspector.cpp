@@ -339,8 +339,12 @@ void checkMiSymbols() {
     callee.name = "callee";
     callee.entry = 0x70;
     callee.end = 0x71;
+    callee.source = {"examples/debug/flow.fed", 2, 0};
     debug.functions.push_back(callee);
     std::istringstream input(
+        "0 1-fetor-line-addresses \"main.fed\" 5\n"
+        "0 2-fetor-line-addresses \"examples/debug/main.fed\" 99\n"
+        "0 3-symbol-list-lines \"main.fed\"\n"
         "1 5-stack-list-frames 0 1000\n"
         "^done,register-names=[\"PC\",\"FP\"]\n"
         "^done,register-values=[{number=\"0\",value=\"0x16\"},"
@@ -358,18 +362,26 @@ void checkMiSymbols() {
         "^done,stack=[frame={file=\"debug.asm\",line=\"20\"}]\n"
         "2 9-stack-select-frame 1\n"
         "2 10-var-create - * \"x\"\n"
-        "^done,memory=[{begin=\"0x8\",contents=\"000000000000002a\"}]\n");
+        "^done,memory=[{begin=\"0x8\",contents=\"000000000000002a\"}]\n"
+        "2 fed 11-stack-select-frame 0\n"
+        "2 fed 12-stack-info-frame\n");
     std::ostringstream output;
     serveSymbols(debug, input, output);
     const auto replies = output.str();
     for (const auto* expected :
-         {"5^done,stack=[frame={level=\"0\",addr=\"0x16\",func=\"main\","
+         {"1^done,fullname=\"",
+          "examples/debug/main.fed\",addresses=[\"0x43\"]",
+          "2^error,msg=\"No executable code at examples/debug/main.fed:99\"",
+          "3^done,lines=[", "{pc=\"0x43\",line=\"5\"}",
+          "5^done,stack=[frame={level=\"0\",addr=\"0x16\",func=\"main\","
           "file=\"debug.asm\",line=\"12\"}]",
           "6^done,variables=[{name=\"x\"}]",
           "7^done,name=\"fetor1\",numchild=\"0\",value=\"20\",type=\"int\"",
           "frame={level=\"1\",addr=\"0x43\",func=\"main\",file=\"main.fed\","
           "fullname=",
-          "10^done,name=\"fetor2\",numchild=\"0\",value=\"42\",type=\"int\""})
+          "10^done,name=\"fetor2\",numchild=\"0\",value=\"42\",type=\"int\"",
+          "12^done,frame={level=\"0\",addr=\"0x70\",func=\"callee\",file="
+          "\"flow.fed\""})
         require(
             replies.find(expected) != std::string::npos,
             std::string("Missing MI response: ") + expected + "\n" + replies);

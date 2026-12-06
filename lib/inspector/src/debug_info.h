@@ -58,6 +58,11 @@ struct DebugInfo {
     std::map<std::uint32_t, DebugClass> classes;
     const DebugFunction* functionAt(std::uint32_t address) const;
     const DebugInstruction* instructionAt(std::uint32_t address) const;
+    std::vector<std::uint32_t> lineAddresses(
+        const std::string& file, std::uint32_t line,
+        const std::filesystem::path& root) const;
+    std::map<std::uint32_t, std::uint32_t> sourceLines(
+        const std::string& file, const std::filesystem::path& root) const;
     static DebugInfo decode(const std::vector<unsigned char>& payload);
     static std::optional<DebugInfo> load(const std::filesystem::path& binary);
 };

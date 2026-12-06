@@ -2,8 +2,10 @@
 
 #include <iomanip>
 #include <istream>
+#include <limits>
 #include <map>
 #include <ostream>
+#include <set>
 #include <sstream>
 
 #include "frame_inspector.h"
@@ -14,15 +16,36 @@ std::string field(const char* name, const std::string& value) {
     return std::string(name) + '=' + mi::quote(value);
 }
 
+std::filesystem::path breakpointFile(const DebugInfo& info,
+                                     const std::string& file) {
+    const auto requested = std::filesystem::u8path(file);
+    if (requested.has_parent_path())
+        return std::filesystem::absolute(requested);
+
+    // cppdbg can send just the basename for GDB source breakpoints.
+    std::set<std::filesystem::path> matches;
+    for (const auto& function : info.functions) {
+        const auto candidate = std::filesystem::u8path(function.source.file);
+        if (candidate.filename() == requested)
+            matches.insert(
+                std::filesystem::absolute(candidate).lexically_normal());
+    }
+    if (matches.size() > 1)
+        throw CommandError("Multiple FETOR sources are named " + file);
+    return matches.empty() ? std::filesystem::absolute(requested)
+                           : *matches.begin();
+}
+
 class Symbols {
    public:
     Symbols(const DebugInfo& info, MachineView::Request request)
         : request_(std::move(request)),
           machine_(request_),
-          inspect_(machine_, info) {}
+          inspect_(machine_, info),
+          info_(info) {}
 
     std::string reply(std::uint64_t stop, const std::string& command,
-                      std::istringstream& input) {
+                      std::istringstream& input, bool sourceFrame) {
         std::vector<std::string> args;
         std::string arg;
         std::optional<std::size_t> level;
@@ -34,6 +57,41 @@ class Symbols {
                 if (arg == "--frame") level = MachineView::integer(index);
             } else if (arg != "--no-frame-filters")
                 args.push_back(std::move(arg));
+        }
+        if (command == "-symbol-list-lines") {
+            if (args.size() != 1 ||
+                std::filesystem::u8path(args[0]).extension() != ".fed")
+                return {};
+            const auto file = breakpointFile(info_, args[0]);
+            const auto lines = info_.sourceLines(
+                file.u8string(), std::filesystem::current_path());
+            std::string result = "done,lines=[";
+            for (const auto& [pc, line] : lines) {
+                if (result.back() != '[') result += ',';
+                result += '{' + field("pc", MachineView::address(pc)) + ',' +
+                          field("line", std::to_string(line)) + '}';
+            }
+            return result + ']';
+        }
+        if (command == "-fetor-line-addresses" && args.size() == 2) {
+            const auto line = MachineView::integer(args[1]);
+            if (!line || line > std::numeric_limits<std::uint32_t>::max())
+                throw CommandError("Expected a FETOR line number");
+            const auto file = breakpointFile(info_, args[0]);
+            const auto addresses = info_.lineAddresses(
+                file.u8string(), static_cast<std::uint32_t>(line),
+                std::filesystem::current_path());
+            if (addresses.empty())
+                throw CommandError("No executable code at " + args[0] + ':' +
+                                   args[1]);
+            std::string result = "done," +
+                                 field("fullname", file.generic_u8string()) +
+                                 ",addresses=[";
+            for (auto address : addresses) {
+                if (result.back() != '[') result += ',';
+                result += mi::quote(MachineView::address(address));
+            }
+            return result + ']';
         }
         if (command == "-var-assign" && !args.empty() && owns(args.front()))
             throw CommandError(
@@ -63,6 +121,7 @@ class Symbols {
             }
         }
         if (!stop) return {};
+        sourceFrame_ = sourceFrame;
         if (stop != stop_) {
             // Read once per stop. Multiple VS Code views inspect the same
             // stack.
@@ -122,10 +181,12 @@ class Symbols {
     MachineView::Request request_;
     MachineView machine_;
     FrameInspector inspect_;
+    const DebugInfo& info_;
     std::vector<Frame> frames_;
     std::optional<mi::Record> assemblyFrame_;
     std::uint64_t stop_ = 0;
     std::size_t selected_ = 0, nextObject_ = 0;
+    bool sourceFrame_ = false;
     std::map<std::string, std::string> objects_;
 
     bool owns(const std::string& name) const {
@@ -136,7 +197,7 @@ class Symbols {
         std::string result = '{' + field("level", std::to_string(level)) + ',' +
                              field("addr", MachineView::address(frame.pc)) +
                              ',' + field("func", frame.function->name);
-        if (level) {
+        if (level || sourceFrame_) {
             // cppdbg only requests locals for frames that have a source
             // position.
             const auto& source =
@@ -217,12 +278,14 @@ void serveSymbols(const DebugInfo& info, std::istream& input,
         std::uint64_t stop;
         std::string op;
         if (!(command >> stop >> op)) break;
+        const bool sourceFrame = op == "fed";
+        if (sourceFrame && !(command >> op)) break;
         const auto name = op.find('-');
         if (name == std::string::npos) break;
         const auto token = op.substr(0, name);
         std::string reply;
         try {
-            reply = symbols.reply(stop, op.substr(name), command);
+            reply = symbols.reply(stop, op.substr(name), command, sourceFrame);
         } catch (const std::exception& error) {
             reply = "error," + field("msg", error.what());
         }

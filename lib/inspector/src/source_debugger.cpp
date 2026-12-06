@@ -15,14 +15,6 @@ std::string normalized(std::string text) {
     std::replace(text.begin(), text.end(), '\\', '/');
     return std::filesystem::u8path(text).lexically_normal().generic_u8string();
 }
-bool sameFile(const std::string& recorded, const std::string& requested,
-              const std::filesystem::path& root) {
-    const auto absolute = [&](const std::string& text) {
-        auto path = std::filesystem::u8path(normalized(text));
-        return (path.is_absolute() ? path : root / path).lexically_normal();
-    };
-    return absolute(recorded) == absolute(requested);
-}
 class TemporaryBreakpoints {
    public:
     TemporaryBreakpoints(Machine& machine, std::vector<Breakpoint> original)
@@ -133,30 +125,11 @@ std::pair<std::string, std::uint32_t> SourceDebugger::location(
 
 std::vector<std::uint32_t> SourceDebugger::lineAddresses(
     const std::string& file, std::uint32_t line) const {
-    std::set<std::uint32_t> result;
-    for (const auto& function : info_.functions)
-        for (std::size_t id = 0; id < function.expressions.size(); ++id) {
-            const auto& expression = function.expressions[id];
-            if (!executable(info_, function, id)) continue;
-            if (sameFile(expression.source.file, file, root_) &&
-                expression.source.line == line) {
-                result.insert(expression.entry);
-                continue;
-            }
-            for (const auto& instruction : info_.instructions)
-                if (function.entry <= instruction.begin &&
-                    instruction.begin < function.end &&
-                    instruction.expression == id &&
-                    instruction.source.line == line &&
-                    sameFile(instruction.source.file, file, root_)) {
-                    result.insert(instruction.begin);
-                    break;
-                }
-        }
+    auto result = info_.lineAddresses(file, line, root_);
     if (result.empty())
         throw CommandError("No executable code at " + file + ':' +
                            std::to_string(line));
-    return {result.begin(), result.end()};
+    return result;
 }
 
 void SourceDebugger::start() {

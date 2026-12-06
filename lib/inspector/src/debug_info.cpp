@@ -17,6 +17,22 @@ constexpr auto serializedWordSize = sizeof(std::uint32_t);
 constexpr std::string_view debugSignature = debug_format::signature;
 constexpr auto noExpressionId = std::numeric_limits<std::uint32_t>::max();
 
+std::filesystem::path sourcePath(std::string text,
+                                 const std::filesystem::path& root) {
+    std::replace(text.begin(), text.end(), '\\', '/');
+    const auto path = std::filesystem::u8path(text);
+    return (path.is_absolute() ? path : root / path).lexically_normal();
+}
+
+bool sameSource(const std::string& file, const std::filesystem::path& requested,
+                const std::filesystem::path& root) {
+    if (file.empty()) return false;
+    const auto recorded = sourcePath(file, root);
+    std::error_code error;
+    return recorded == requested ||
+           std::filesystem::equivalent(recorded, requested, error);
+}
+
 class Reader {
    public:
     Reader(const std::vector<unsigned char>& bytes, bool little = false)
@@ -189,6 +205,63 @@ const DebugInstruction* DebugInfo::instructionAt(std::uint32_t address) const {
     if (found == instructions.begin()) return nullptr;
     const auto& result = *std::prev(found);
     return address < result.end ? &result : nullptr;
+}
+
+std::vector<std::uint32_t> DebugInfo::lineAddresses(
+    const std::string& file, std::uint32_t line,
+    const std::filesystem::path& root) const {
+    const auto requested = sourcePath(file, root);
+    std::map<std::string, bool> files;
+    const auto matches = [&](const SourcePosition& position) {
+        if (position.line != line) return false;
+        const auto [it, inserted] = files.try_emplace(position.file, false);
+        if (inserted) it->second = sameSource(position.file, requested, root);
+        return it->second;
+    };
+    std::set<std::uint32_t> addresses;
+    std::set<std::pair<std::uint32_t, std::uint32_t>> groups;
+    for (const auto& instruction : instructions) {
+        if (!instruction.expression) continue;
+        const auto* function = functionAt(instruction.begin);
+        if (!function ||
+            *instruction.expression >= function->expressions.size())
+            continue;
+        const auto& expression = function->expressions[*instruction.expression];
+        if (matches(expression.source)) {
+            addresses.insert(expression.entry);
+        } else if (matches(instruction.source) &&
+                   groups.emplace(function->entry, *instruction.expression)
+                       .second) {
+            addresses.insert(instruction.begin);
+        }
+    }
+    return {addresses.begin(), addresses.end()};
+}
+
+std::map<std::uint32_t, std::uint32_t> DebugInfo::sourceLines(
+    const std::string& file, const std::filesystem::path& root) const {
+    const auto requested = sourcePath(file, root);
+    std::map<std::string, bool> files;
+    const auto matches = [&](const SourcePosition& source) {
+        if (!source.line) return false;
+        const auto [it, inserted] = files.try_emplace(source.file, false);
+        if (inserted) it->second = sameSource(source.file, requested, root);
+        return it->second;
+    };
+    std::map<std::uint32_t, std::uint32_t> lines;
+    for (const auto& instruction : instructions) {
+        if (matches(instruction.source))
+            lines.try_emplace(instruction.begin, instruction.source.line);
+        if (!instruction.expression) continue;
+        const auto* function = functionAt(instruction.begin);
+        if (!function ||
+            *instruction.expression >= function->expressions.size())
+            continue;
+        const auto& expression = function->expressions[*instruction.expression];
+        if (matches(expression.source))
+            lines.insert_or_assign(expression.entry, expression.source.line);
+    }
+    return lines;
 }
 
 DebugInfo DebugInfo::decode(const std::vector<unsigned char>& payload) {
