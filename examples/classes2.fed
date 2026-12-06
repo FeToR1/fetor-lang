@@ -1,0 +1,23 @@
+class A{T, T2}
+    public dim x as T
+    public dim y as T2
+
+    constructor(aaaa as T)
+        self.x = aaaa;
+    end constructor
+end class
+
+class B{T} extends A{T, int}
+    constructor(value as T)
+        base(value);
+    end constructor
+end class 
+
+function main() as int 
+    dim cl as B{string}
+
+    cl = new("string");
+    print(cl.y, true);
+    print(cl.x);
+    0
+end function
