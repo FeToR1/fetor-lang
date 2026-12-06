@@ -9,13 +9,17 @@ CMAKE_ARGS ?=
 JAVA ?= java
 CURL ?= curl
 CMAKE ?= cmake
+CTEST ?= ctest
 
-.PHONY: all build configure gen
+.PHONY: all build configure gen test
 
 all: build
 
 build: configure
 	"$(CMAKE)" --build "$(BUILD_DIR)" --config "$(BUILD_CONFIG)" --parallel
+
+test: build
+	"$(CTEST)" --test-dir "$(BUILD_DIR)" -C "$(BUILD_CONFIG)" --output-on-failure --no-tests=error
 
 configure: gen
 	"$(CMAKE)" -S . -B "$(BUILD_DIR)" -DCMAKE_BUILD_TYPE="$(BUILD_CONFIG)" $(CMAKE_ARGS)
