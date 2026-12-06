@@ -2,13 +2,59 @@
     "version": "2.0.0",
     "tasks": [
         {
-            "label": "FETOR: assemble current asm",
+            "label": "FETOR: run .fed",
+            "type": "process",
+            "command": "python",
+            "args": [
+                "${workspaceFolder}/.vscode/vm.py",
+                "run",
+                "${file}",
+                "--kind",
+                "fed"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "presentation": {
+                "echo": false,
+                "panel": "dedicated",
+                "clear": true
+            }
+        },
+        {
+            "label": "FETOR: run .fed with input",
+            "type": "process",
+            "command": "python",
+            "args": [
+                "${workspaceFolder}/.vscode/vm.py",
+                "run",
+                "${input:fetorFedProgram}",
+                "--kind",
+                "fed",
+                "--input",
+                "${input:fetorInputFile}"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "presentation": {
+                "echo": false,
+                "panel": "dedicated",
+                "clear": true
+            }
+        },
+        {
+            "label": "FETOR: assemble .fed",
             "type": "process",
             "command": "python",
             "args": [
                 "${workspaceFolder}/.vscode/vm.py",
                 "assemble",
-                "${file}"
+                "${file}",
+                "--kind",
+                "fed"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -21,13 +67,15 @@
             }
         },
         {
-            "label": "FETOR: run current asm",
-            "dependsOn": "FETOR: assemble current asm",
+            "label": "FETOR: assemble selected .fed",
             "type": "process",
             "command": "python",
             "args": [
                 "${workspaceFolder}/.vscode/vm.py",
-                "run"
+                "assemble",
+                "${input:fetorFedProgram}",
+                "--kind",
+                "fed"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -40,8 +88,94 @@
             }
         },
         {
-            "label": "FETOR: inspect current asm",
-            "dependsOn": "FETOR: assemble current asm",
+            "label": "FETOR: run .asm",
+            "type": "process",
+            "command": "python",
+            "args": [
+                "${workspaceFolder}/.vscode/vm.py",
+                "run",
+                "${file}",
+                "--kind",
+                "asm"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "presentation": {
+                "echo": false,
+                "panel": "dedicated",
+                "clear": true
+            }
+        },
+        {
+            "label": "FETOR: run .asm with input",
+            "type": "process",
+            "command": "python",
+            "args": [
+                "${workspaceFolder}/.vscode/vm.py",
+                "run",
+                "${input:fetorAsmProgram}",
+                "--kind",
+                "asm",
+                "--input",
+                "${input:fetorInputFile}"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "presentation": {
+                "echo": false,
+                "panel": "dedicated",
+                "clear": true
+            }
+        },
+        {
+            "label": "FETOR: assemble .asm",
+            "type": "process",
+            "command": "python",
+            "args": [
+                "${workspaceFolder}/.vscode/vm.py",
+                "assemble",
+                "${file}",
+                "--kind",
+                "asm"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "presentation": {
+                "echo": false,
+                "panel": "dedicated",
+                "clear": true
+            }
+        },
+        {
+            "label": "FETOR: assemble selected .asm",
+            "type": "process",
+            "command": "python",
+            "args": [
+                "${workspaceFolder}/.vscode/vm.py",
+                "assemble",
+                "${input:fetorAsmProgram}",
+                "--kind",
+                "asm"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "presentation": {
+                "echo": false,
+                "panel": "dedicated",
+                "clear": true
+            }
+        },
+        {
+            "label": "FETOR: inspect .asm",
+            "dependsOn": "FETOR: assemble .asm",
             "type": "process",
             "command": "${workspaceFolder}/build/bin/fetor-inspect",
             "windows": {
@@ -51,6 +185,23 @@
                 "cwd": "${workspaceFolder}"
             },
             "problemMatcher": []
+        }
+    ],
+    "inputs": [
+        {
+            "id": "fetorFedProgram",
+            "type": "promptString",
+            "description": "FETOR program (.fed): absolute or workspace-relative path"
+        },
+        {
+            "id": "fetorAsmProgram",
+            "type": "promptString",
+            "description": "Assembly program (.asm): absolute or workspace-relative path"
+        },
+        {
+            "id": "fetorInputFile",
+            "type": "promptString",
+            "description": "Input file path (absolute or relative to the workspace)"
         }
     ]
 }

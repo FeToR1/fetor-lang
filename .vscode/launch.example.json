@@ -2,11 +2,11 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "FETOR: VM via RemoteTasks",
+            "name": "FETOR: debug .asm",
             "type": "cppdbg",
             "request": "launch",
             "program": "${workspaceFolder}/build/vm/current.ptptb",
-            "preLaunchTask": "FETOR: assemble current asm",
+            "preLaunchTask": "FETOR: assemble .asm",
             "args": [],
             "stopAtEntry": false,
             "cwd": "${workspaceFolder}",
@@ -43,11 +43,11 @@
             "internalConsoleOptions": "openOnSessionStart"
         },
         {
-            "name": "FETOR: VM with input file",
+            "name": "FETOR: debug .asm with input",
             "type": "cppdbg",
             "request": "launch",
             "program": "${workspaceFolder}/build/vm/current.ptptb",
-            "preLaunchTask": "FETOR: assemble current asm",
+            "preLaunchTask": "FETOR: assemble .asm",
             "args": [],
             "stopAtEntry": false,
             "cwd": "${workspaceFolder}",
@@ -69,6 +69,7 @@
                 "engineLogging": false,
                 "trace": false
             },
+            "internalConsoleOptions": "openOnSessionStart",
             "sourceFileMap": {
                 "${fileBasename}": {
                     "editorPath": "${file}",
@@ -82,15 +83,100 @@
                     "editorPath": "${file}",
                     "useForBreakpoints": false
                 }
+            }
+        },
+        {
+            "name": "FETOR: debug .fed",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/vm/current.ptptb",
+            "preLaunchTask": "FETOR: assemble .fed",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "MIMode": "gdb",
+            "pipeTransport": {
+                "pipeProgram": "python",
+                "pipeArgs": [
+                    "${workspaceFolder}/.vscode/vm.py",
+                    "debug",
+                    "--source-breakpoints"
+                ],
+                "pipeCwd": "${workspaceFolder}",
+                "debuggerPath": "${workspaceFolder}/build/vm/current.ptptb",
+                "quoteArgs": true
             },
-            "internalConsoleOptions": "openOnSessionStart"
+            "logging": {
+                "programOutput": true,
+                "engineLogging": false,
+                "trace": false
+            },
+            "internalConsoleOptions": "openOnSessionStart",
+            "sourceFileMap": {
+                "current.fed.asm": {
+                    "editorPath": "${workspaceFolder}/build/vm/current.fed.asm",
+                    "useForBreakpoints": true
+                },
+                "${workspaceFolder}/build/vm/0_current.fed.asm": {
+                    "editorPath": "${workspaceFolder}/build/vm/current.fed.asm",
+                    "useForBreakpoints": false
+                },
+                "${workspaceFolder}/build/vm\\0_current.fed.asm": {
+                    "editorPath": "${workspaceFolder}/build/vm/current.fed.asm",
+                    "useForBreakpoints": false
+                }
+            }
+        },
+        {
+            "name": "FETOR: debug .fed with input",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/vm/current.ptptb",
+            "preLaunchTask": "FETOR: assemble .fed",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "MIMode": "gdb",
+            "pipeTransport": {
+                "pipeProgram": "python",
+                "pipeArgs": [
+                    "${workspaceFolder}/.vscode/vm.py",
+                    "debug",
+                    "--source-breakpoints",
+                    "--input",
+                    "${input:fetorInputFile}"
+                ],
+                "pipeCwd": "${workspaceFolder}",
+                "debuggerPath": "${workspaceFolder}/build/vm/current.ptptb",
+                "quoteArgs": true
+            },
+            "logging": {
+                "programOutput": true,
+                "engineLogging": false,
+                "trace": false
+            },
+            "internalConsoleOptions": "openOnSessionStart",
+            "sourceFileMap": {
+                "current.fed.asm": {
+                    "editorPath": "${workspaceFolder}/build/vm/current.fed.asm",
+                    "useForBreakpoints": true
+                },
+                "${workspaceFolder}/build/vm/0_current.fed.asm": {
+                    "editorPath": "${workspaceFolder}/build/vm/current.fed.asm",
+                    "useForBreakpoints": false
+                },
+                "${workspaceFolder}/build/vm\\0_current.fed.asm": {
+                    "editorPath": "${workspaceFolder}/build/vm/current.fed.asm",
+                    "useForBreakpoints": false
+                }
+            }
         }
     ],
     "inputs": [
         {
             "id": "fetorInputFile",
             "type": "promptString",
-            "description": "Program input file path (absolute or relative to the workspace)"
+            "description": "Input file path (absolute or relative to the workspace)"
         }
     ]
 }

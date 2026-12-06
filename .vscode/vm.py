@@ -22,6 +22,23 @@ ASSEMBLY_QUERY = 10
 GUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 
 
+def compile_fed(source):
+    compiler = ROOT / "build/bin" / ("fetor.exe" if os.name == "nt" else "fetor")
+    if not compiler.is_file():
+        raise RuntimeError("FETOR compiler is missing. Build it with make first.")
+    OUT.mkdir(parents=True, exist_ok=True)
+    listing = OUT / "current.fed.asm"
+    io = ROOT / "vm/io.fed"
+    sources = [source] if source == io else [source, io]
+    print(f"[FETOR] Compiling {source}", file=sys.stderr, flush=True)
+    code = subprocess.run(
+        [str(compiler), "--asm", str(listing), *map(str, sources)], cwd=ROOT
+    ).returncode
+    if code:
+        raise RuntimeError(f"Compilation failed (exit {code}): {source}")
+    return listing
+
+
 def decode_client_output(data):
     try:
         return data.decode("utf-8")
@@ -135,7 +152,7 @@ class Remote:
 
     def assemble(self, listing, libraries=()):
         listing = listing.resolve(strict=True)
-        if listing.suffix != ".asm":
+        if listing.suffix.lower() != ".asm":
             raise RuntimeError("Open an .asm file before starting the VM")
         paths = {listing: None}
         with listing.open("rb") as source:
@@ -226,7 +243,15 @@ class Remote:
         stage = "downloading the binary" if finished else "waiting for assembly"
         raise TimeoutError(f"Assembly {task} timed out while {stage}{detail}")
 
-    def run(self, binary, debug=False, input_file=None, *, gdb_compat=False):
+    def run(
+        self,
+        binary,
+        debug=False,
+        input_file=None,
+        *,
+        gdb_compat=False,
+        source_breakpoints=False,
+    ):
         binary = binary.resolve(strict=True)
         name = ("MachineDebugBinary" if debug else "ExecuteBinary") + (
             "WithInput" if input_file else "WithInteractiveInput"
@@ -285,7 +310,9 @@ class Remote:
 
         try:
             if gdb_compat:
-                bridge = MiBridge(process, binary, ROOT)
+                bridge = MiBridge(
+                    process, binary, ROOT, source_breakpoints=source_breakpoints
+                )
             while True:
                 try:
                     code = process.wait(timeout=POLL)
@@ -347,6 +374,8 @@ def main(argv=None):
     parser.add_argument("action", choices=("assemble", "run", "debug"))
     parser.add_argument("file", nargs="?", type=Path)
     parser.add_argument("--input", type=Path, help="Read program input from a file")
+    parser.add_argument("--kind", choices=("fed", "asm"))
+    parser.add_argument("--source-breakpoints", action="store_true")
     parser.add_argument(
         "--library",
         type=Path,
@@ -372,7 +401,12 @@ def main(argv=None):
             # cppdbg can quote the binary path and the MI flag as one argument.
             file = Path(str(file).removesuffix(" --interpreter=mi"))
             gdb_compat = True
-        if args.action == "assemble" or file.suffix == ".asm":
+        suffix = file.suffix.lower()
+        if args.kind and suffix != "." + args.kind:
+            raise RuntimeError(f"Choose a .{args.kind} program: {file}")
+        if suffix == ".fed":
+            file = compile_fed(file.resolve(strict=True))
+        if args.action == "assemble" or file.suffix.lower() == ".asm":
             file = remote.assemble(file, args.library)
         elif args.library:
             parser.error("--library requires an ASM listing")
@@ -382,6 +416,7 @@ def main(argv=None):
                 debug=args.action == "debug",
                 input_file=args.input,
                 gdb_compat=gdb_compat,
+                source_breakpoints=args.source_breakpoints,
             )
         return 0
     except (OSError, ValueError, RuntimeError) as error:
