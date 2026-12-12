@@ -1,0 +1,86 @@
+class Op{T}
+    function execute(value as T) as int
+        0
+    end function
+end class
+
+class List{T}
+    private dim items as T()
+    private dim count, capacity as int
+
+    constructor(capacity as int)
+        self.items = new(capacity);
+        self.capacity = capacity;
+        self.count = 0;
+    end constructor
+
+    function add(value as T) as bool
+        if self.count == self.capacity then
+            false
+        end if
+        self.items(self.count) = value;
+        self.count = self.count + 1;
+        true
+    end function
+
+    function apply(op as Op{T}) as int
+        dim i as int
+        i = 0;
+        while i < self.count
+            op.execute(self.items(i));
+            i = i + 1;
+        wend
+        i
+    end function
+end class
+
+class Base
+    function print() as int
+        0
+    end function
+end class
+
+class X extends Base
+    private dim a, b as int
+
+    constructor(a as int, b as int)
+        self.a = a;
+        self.b = b;
+    end constructor
+
+    function print() as int
+        print(self.a, false);
+        print(' ', false);
+        print(self.b)
+    end function
+end class
+
+class Y extends Base
+    private dim s as string
+
+    constructor(s as string)
+        self.s = s;
+    end constructor
+
+    function print() as int
+        print(self.s)
+    end function
+end class
+
+class PrintOp extends Op{Base}
+    function execute(value as Base) as int
+        value.print()
+    end function
+end class
+
+function main() as int
+    dim list as List{Base}
+    list = new(5);
+    list.add(new X(10, 20));
+    list.add(new X(30, 40));
+    list.add(new Y("hello"));
+    list.add(new Y("Fed"));
+    list.add(new X(50, 60));
+    list.apply(new PrintOp());
+    0
+end function
