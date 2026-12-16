@@ -12,21 +12,8 @@ option(FETOR_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer"
 option(FETOR_LIBFUZZER "Build a Clang libFuzzer parser target" OFF)
 
 if(FETOR_SANITIZERS)
-    include(CheckCXXSourceCompiles)
-    function(fetor_check_sanitizers)
-        set(CMAKE_REQUIRED_FLAGS "-fsanitize=address,undefined")
-        check_cxx_source_compiles("int main() { return 0; }" FETOR_HAS_SANITIZERS)
-        if(NOT FETOR_HAS_SANITIZERS)
-            message(FATAL_ERROR "The C++ toolchain cannot link AddressSanitizer and UndefinedBehaviorSanitizer")
-        endif()
-    endfunction()
-    fetor_check_sanitizers()
     add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
-endif()
-
-if(FETOR_LIBFUZZER AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    message(FATAL_ERROR "FETOR_LIBFUZZER requires Clang with libFuzzer")
 endif()
 
 if(MSVC)

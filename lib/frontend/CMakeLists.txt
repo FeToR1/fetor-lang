@@ -13,26 +13,11 @@ endif()
 include(FetchContent)
 
 # Keep this version in sync with ANTLR_VERSION in Makefile.
-set(ANTLR_BUILD_CPP_TESTS
-    OFF
-    CACHE BOOL "" FORCE
-)
-set(ANTLR_BUILD_SHARED
-    OFF
-    CACHE BOOL "" FORCE
-)
-set(ANTLR_BUILD_STATIC
-    ON
-    CACHE BOOL "" FORCE
-)
-set(WITH_DEMO
-    OFF
-    CACHE BOOL "" FORCE
-)
-set(ANTLR4_INSTALL
-    OFF
-    CACHE BOOL "" FORCE
-)
+set(ANTLR_BUILD_CPP_TESTS OFF CACHE BOOL "" FORCE)
+set(ANTLR_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ANTLR_BUILD_STATIC ON CACHE BOOL "" FORCE)
+set(WITH_DEMO OFF CACHE BOOL "" FORCE)
+set(ANTLR4_INSTALL OFF CACHE BOOL "" FORCE)
 
 FetchContent_Declare(
     antlr4
