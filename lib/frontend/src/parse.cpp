@@ -25,7 +25,14 @@ class ErrorCollector : public antlr4::BaseErrorListener {
 }  // namespace
 
 ParseResult parse(const std::string& source) {
-    antlr4::ANTLRInputStream input(source);
+    antlr4::ANTLRInputStream input;
+    try {
+        input.load(source);
+    } catch (const antlr4::IllegalArgumentException&) {
+        ParseResult result;
+        result.errors.push_back({1, 0, "Invalid UTF-8 input"});
+        return result;
+    }
     FETORLexer lexer(&input);
     ErrorCollector listener;
     lexer.removeErrorListeners();

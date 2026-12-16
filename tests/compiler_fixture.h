@@ -1,7 +1,5 @@
 #pragma once
 
-#include <filesystem>
-#include <fstream>
 #include <initializer_list>
 #include <sstream>
 #include <utility>
@@ -9,6 +7,7 @@
 #include "check.h"
 #include "fetor/codegen.h"
 #include "fetor/parse.h"
+#include "source_fixture.h"
 
 namespace fetor::test {
 
@@ -18,20 +17,14 @@ inline SourceFile parseSource(std::string name, const std::string& source) {
     return {std::move(name), std::move(parsed.tree)};
 }
 
-inline std::string readSource(const char* name) {
-    std::ifstream input(std::filesystem::path(FETOR_TEST_ROOT) / name,
-                        std::ios::binary);
-    require(input.is_open(), std::string("Cannot open ") + name);
-    std::ostringstream source;
-    source << input.rdbuf();
-    require(!input.bad(), std::string("Cannot read ") + name);
-    return source.str();
+inline SourceFile parseFile(const char* name) {
+    return parseSource(name, readSource(name));
 }
 
 inline AnalysisResult analyzeFiles(std::initializer_list<const char*> names) {
     std::vector<SourceFile> files;
     for (const auto* name : names)
-        files.push_back(parseSource(name, readSource(name)));
+        files.push_back(parseFile(name));
     return analyze(std::move(files));
 }
 

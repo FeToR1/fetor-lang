@@ -47,9 +47,9 @@ void checkDiagnostics() {
          }) {
         const auto actual = std::count_if(
             rejected.errors.begin(), rejected.errors.end(),
-            [&](const AnalysisError& error) {
+            [&, expectedMessage = message](const AnalysisError& error) {
                 return error.sourceName == file &&
-                       error.message.find(message) != std::string::npos;
+                       error.message.find(expectedMessage) != std::string::npos;
             });
         require(actual == count,
                 std::string("Expected diagnostic: ") + message);
@@ -115,6 +115,69 @@ void checkClasses() {
     require(nestedProgram.methodTables.size() == 2 &&
                 listing(nestedProgram).find("sar64 ") != std::string::npos,
             "Nested type arguments and right shifts must both compile");
+}
+
+void checkLiterals() {
+    const auto invalid =
+        parse(readSource("tests/fixtures/invalid_string_escape.fed"));
+    require(!invalid.tree && invalid.errors.size() == 1 &&
+                invalid.errors.front().line == 2 &&
+                invalid.errors.front().message == "Unsupported string escape",
+            "The frontend must diagnose escapes in unused functions");
+
+    const auto program =
+        compile(analyzeFiles({"tests/fixtures/literal_defaults.fed"}), true);
+    require(std::any_of(program.constants.begin(), program.constants.end(),
+                        [](const auto& constant) {
+                            return constant.value ==
+                                   vm::ConstantValue{std::string{"a\0\n", 3}};
+                        }),
+            "Default string arguments must keep their decoded bytes");
+}
+
+void checkInvariants() {
+    const Type integer{TypeKind::Int};
+    const auto array = integer.withOuterArrays({1, 2});
+    require(array.outerRank() == 2 && array.elementType().outerRank() == 1 &&
+                array.baseType() == integer,
+            "Array ranks must retain inner-to-outer order");
+    try {
+        integer.withOuterArrays({0});
+        require(false, "Type must reject a zero array rank");
+    } catch (const std::invalid_argument&) {
+    }
+
+    std::vector<SourceFile> files;
+    files.push_back(parseFile("tests/fixtures/ast_validation.fed"));
+    auto& statements = files.front().tree->functions.front()->body->statements;
+    auto& call = dynamic_cast<Expression&>(*statements.front());
+    std::get<ApplyExpr>(call.data).arguments.push_back(nullptr);
+    statements.push_back(nullptr);
+    const auto invalid = analyze(std::move(files));
+    require(invalid.errors.size() == 2 &&
+                invalid.errors.front().location.line == 2 &&
+                invalid.errors.front().message == "Missing child in AST" &&
+                invalid.errors.back().message == "Missing child in AST",
+            "Analysis must diagnose missing AST operands and statements");
+
+}
+
+void checkGenericDefaults() {
+    constexpr auto base = "tests/fixtures/generic_default_base.fed";
+    const auto integer =
+        analyzeFiles({base, "tests/fixtures/generic_default_int.fed"});
+    require(
+        listing(compile(integer, true)).find("    vcall ") != std::string::npos,
+        "An inherited generic default must pass through virtual dispatch");
+    const auto boolean =
+        analyzeFiles({base, "tests/fixtures/generic_default_bool.fed"});
+    require(
+        std::any_of(boolean.errors.begin(), boolean.errors.end(),
+                    [](const auto& error) {
+                        return error.message ==
+                               "Default value must match the parameter type";
+                    }),
+        "Generic defaults must be checked after type substitution");
 }
 
 void checkCodegen() {
@@ -188,6 +251,9 @@ int main() {
         checkDiagnostics();
         checkExternalCalls();
         checkClasses();
+        checkLiterals();
+        checkInvariants();
+        checkGenericDefaults();
         checkCodegen();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

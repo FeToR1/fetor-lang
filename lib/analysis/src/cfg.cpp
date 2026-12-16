@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "ast_validation.h"
 #include "cfg_traversal.h"
 #include "initialization.h"
 #include "ops.h"
@@ -149,10 +150,15 @@ class CFGBuilder : public Visitor {
 AnalysisResult analyze(std::vector<SourceFile> files) {
     AnalysisResult result;
     result.files = std::move(files);
-    for (const auto& file : result.files)
+    bool validAst = true;
+    for (const auto& file : result.files) {
         if (!file.tree)
             result.errors.push_back(
                 {file.name, {}, "Missing AST for input file"});
+        else if (!detail::validateAst(file, result.errors))
+            validAst = false;
+    }
+    if (!validAst) return result;
     const auto functions = detail::checkTypes(result);
     for (const auto& checked : functions) {
         const auto& function = *checked.function;

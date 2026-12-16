@@ -7,6 +7,8 @@
 #include <utility>
 
 #include "classes.h"
+#include "fetor/utils/scope_exit.h"
+#include "parameters.h"
 
 namespace fetor::detail {
 namespace {
@@ -155,13 +157,15 @@ class TypeChecker : public Visitor {
     }
     void visit(const Block& block) override {
         scopeNames_.emplace_back();
+        const ScopeExit leaveScope([&] {
+            for (const auto& name : scopeNames_.back()) {
+                const auto symbol = locals_.find(name);
+                symbol->second.pop_back();
+                if (symbol->second.empty()) locals_.erase(symbol);
+            }
+            scopeNames_.pop_back();
+        });
         checkStatements(block);
-        for (const auto& name : scopeNames_.back()) {
-            const auto symbol = locals_.find(name);
-            symbol->second.pop_back();
-            if (symbol->second.empty()) locals_.erase(symbol);
-        }
-        scopeNames_.pop_back();
     }
     void visit(const If& branch) override {
         condition(*branch.condition);
@@ -494,7 +498,7 @@ class TypeChecker : public Visitor {
                               "': " + type.toString());
         return std::nullopt;
     }
-    Checked infer(const AssignExpr& assignment, const Expression& expression,
+    Checked infer(const AssignExpr& assignment, const Expression&,
                   const Type*) {
         const auto target = infer(*assignment.target);
         const auto value =
@@ -696,33 +700,16 @@ std::vector<CheckedFunction> checkTypes(AnalysisResult& analysis) {
                 !classes.validate(function->returnType, file.name,
                                   function->location))
                 symbol.invalid = true;
-            std::unordered_set<std::string> parameters;
-            bool optional = false;
             for (const auto& parameter : function->parameters) {
                 if (!function->isTypeParameter(parameter.type) &&
                     !classes.validate(parameter.type, file.name,
                                       parameter.location))
                     symbol.invalid = true;
-                if (parameter.defaultValue) {
-                    optional = true;
-                    const Type actual{parameter.defaultValue->type};
-                    if (actual != parameter.type &&
-                        !(actual.isIntegerScalar() &&
-                          parameter.type.isIntegerScalar()))
-                        reject(parameter.location,
-                               "Default value must match the parameter type");
-                } else if (optional) {
-                    reject(
-                        parameter.location,
-                        "A required parameter cannot follow a default value");
-                }
-                if (!parameters.insert(parameter.name).second) {
-                    errors.push_back(
-                        {file.name, parameter.location,
-                         "Duplicate parameter name '" + parameter.name + "'"});
-                    symbol.invalid = true;
-                }
+                if (!defaultMatchesType(parameter))
+                    reject(parameter.location,
+                           "Default value must match the parameter type");
             }
+            checkParameterList(function->parameters, reject);
         }
     }
     const auto check = [&](const Function& function, const std::string& source,

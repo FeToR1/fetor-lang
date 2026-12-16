@@ -1,0 +1,9 @@
+class Derived extends Base{int}
+end class
+
+function main() as int
+    dim object as Derived
+    object = new();
+    object.choose();
+    0
+end function

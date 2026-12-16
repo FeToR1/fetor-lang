@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 #include "fetor/integer.h"
@@ -91,21 +92,11 @@ BinaryOperator binaryOperatorOf(const antlr4::Token* token) {
 TypeKind typeKindOf(const antlr4::Token* token) {
     switch (token->getType()) {
         case Parser::BOOL:
-        case Parser::BOOL_LIT:
             return TypeKind::Bool;
         case Parser::BYTE:
             return TypeKind::Byte;
         case Parser::INT:
             return TypeKind::Int;
-        case Parser::DEC_LIT:
-        case Parser::HEX_LIT:
-        case Parser::BITS_LIT:
-            try {
-                return parseInteger(token->getText()).type;
-            } catch (const std::invalid_argument& error) {
-                const auto location = locationOf(token);
-                throw ParseError{location.line, location.column, error.what()};
-            }
         case Parser::UINT:
             return TypeKind::UInt;
         case Parser::LONG:
@@ -113,13 +104,62 @@ TypeKind typeKindOf(const antlr4::Token* token) {
         case Parser::ULONG:
             return TypeKind::ULong;
         case Parser::CHAR:
-        case Parser::CHAR_LIT:
             return TypeKind::Char;
         case Parser::STRING:
-        case Parser::STRING_LIT:
             return TypeKind::String;
         default:
             throw std::logic_error("Unexpected type or literal token");
+    }
+}
+
+LiteralExpr buildLiteral(const antlr4::Token* token) {
+    auto spelling = token->getText();
+    const auto location = locationOf(token);
+    switch (token->getType()) {
+        case Parser::BOOL_LIT: {
+            const bool value = spelling == "true";
+            return {TypeKind::Bool, std::move(spelling), value};
+        }
+        case Parser::CHAR_LIT: {
+            const auto bytes =
+                std::string_view(spelling).substr(1, spelling.size() - 2);
+            std::uint32_t value = static_cast<unsigned char>(bytes.front());
+            if (bytes.size() > 1) {
+                value &= (1u << (7 - bytes.size())) - 1;
+                for (std::size_t i = 1; i < bytes.size(); ++i)
+                    value = (value << 6) |
+                            (static_cast<unsigned char>(bytes[i]) & 0x3f);
+            }
+            return {TypeKind::Char, std::move(spelling), value};
+        }
+        case Parser::STRING_LIT: {
+            constexpr std::string_view escapes = "nrt0\\\"";
+            constexpr std::string_view values{"\n\r\t\0\\\"", 6};
+            std::string value;
+            for (std::size_t i = 1; i + 1 < spelling.size(); ++i) {
+                auto byte = spelling[i];
+                if (byte == '\\') {
+                    const auto escape = escapes.find(spelling[++i]);
+                    if (escape == std::string_view::npos)
+                        throw ParseError{location.line, location.column,
+                                         "Unsupported string escape"};
+                    byte = values[escape];
+                }
+                value.push_back(byte);
+            }
+            return {TypeKind::String, std::move(spelling), std::move(value)};
+        }
+        case Parser::DEC_LIT:
+        case Parser::HEX_LIT:
+        case Parser::BITS_LIT:
+            try {
+                const auto integer = parseInteger(spelling);
+                return {integer.type, std::move(spelling), integer.value};
+            } catch (const std::invalid_argument& error) {
+                throw ParseError{location.line, location.column, error.what()};
+            }
+        default:
+            throw std::logic_error("Expected a literal token");
     }
 }
 
@@ -172,8 +212,7 @@ ExprPtr buildExpression(Context* context) {
         }
         if (primary->IDENTIFIER() || primary->SELF())
             return makeExpression(token, NameExpr{token->getText()});
-        return makeExpression(token,
-                              LiteralExpr{typeKindOf(token), token->getText()});
+        return makeExpression(token, buildLiteral(token));
     }
     if (auto* unary = dynamic_cast<Parser::UnaryExprContext*>(context);
         unary && unary->unaryExpr())
@@ -232,9 +271,9 @@ Block buildBlock(Parser::BlockContext* context) {
     for (auto* statement : context->statement())
         result.statements.push_back(buildStatement(statement));
     if (auto* expression = context->resultExpression()) {
-        auto value = makeNode<Result>(expression);
-        value->value = buildExpression(expression->expr());
-        result.statements.push_back(std::move(value));
+        result.statements.push_back(
+            std::make_unique<Result>(locationOf(expression->getStart()),
+                                     buildExpression(expression->expr())));
     }
     return result;
 }
@@ -243,45 +282,46 @@ std::unique_ptr<Node> buildStatement(Parser::StatementContext* context) {
     if (auto* expression = context->expressionStatement())
         return buildExpression(expression->expr());
     if (auto* declaration = context->variableDecl()) {
-        auto result = makeNode<Declaration>(declaration);
-        result->type = buildType(declaration->typeRef());
+        std::vector<std::string> names;
         for (auto* identifier : declaration->identifierList()->IDENTIFIER())
-            result->names.push_back(identifier->getText());
-        return result;
+            names.push_back(identifier->getText());
+        return std::make_unique<Declaration>(
+            locationOf(declaration->getStart()), std::move(names),
+            buildType(declaration->typeRef()));
     }
     if (auto* branch = context->ifStatement()) {
-        auto result = makeNode<If>(branch);
-        auto* current = result.get();
         const auto conditions = branch->expr();
         const auto bodies = branch->block();
-        // Each elif is an ordinary if inside the preceding else.
+        std::vector<ExprPtr> expressions;
+        std::vector<Block> blocks;
         for (std::size_t i = 0; i < conditions.size(); ++i) {
-            if (i != 0) {
-                auto next = std::make_unique<If>(
-                    locationOf(branch->ELIF(i - 1)->getSymbol()));
-                current->elseBody.emplace(next->location);
-                auto* nested = next.get();
-                current->elseBody->statements.push_back(std::move(next));
-                current = nested;
-            }
-            current->condition = buildExpression(conditions[i]);
-            current->thenBody = buildBlock(bodies[i]);
+            expressions.push_back(buildExpression(conditions[i]));
+            blocks.push_back(buildBlock(bodies[i]));
         }
-        if (branch->ELSE()) current->elseBody = buildBlock(bodies.back());
-        return result;
+        std::optional<Block> otherwise;
+        if (branch->ELSE()) otherwise = buildBlock(bodies.back());
+        for (std::size_t i = conditions.size() - 1; i > 0; --i) {
+            const auto location = locationOf(branch->ELIF(i - 1)->getSymbol());
+            auto nested = std::make_unique<If>(
+                location, std::move(expressions[i]), std::move(blocks[i]),
+                std::move(otherwise));
+            otherwise.emplace(location);
+            otherwise->statements.push_back(std::move(nested));
+        }
+        return std::make_unique<If>(
+            locationOf(branch->getStart()), std::move(expressions.front()),
+            std::move(blocks.front()), std::move(otherwise));
     }
     if (auto* loop = context->whileStatement()) {
-        auto result = makeNode<Loop>(loop);
-        result->condition = buildExpression(loop->expr());
-        result->body = buildBlock(loop->block());
-        return result;
+        return std::make_unique<Loop>(
+            locationOf(loop->getStart()), LoopKind::While,
+            buildExpression(loop->expr()), buildBlock(loop->block()));
     }
     if (auto* loop = context->doStatement()) {
-        auto result = makeNode<Loop>(loop);
-        result->kind = loop->UNTIL() ? LoopKind::DoUntil : LoopKind::DoWhile;
-        result->condition = buildExpression(loop->expr());
-        result->body = buildBlock(loop->block());
-        return result;
+        return std::make_unique<Loop>(
+            locationOf(loop->getStart()),
+            loop->UNTIL() ? LoopKind::DoUntil : LoopKind::DoWhile,
+            buildExpression(loop->expr()), buildBlock(loop->block()));
     }
     return makeNode<Break>(context->breakStatement());
 }
@@ -292,8 +332,7 @@ std::vector<Parameter> buildParameters(Parser::ArgListContext* list) {
     for (auto* parameter : list->argDef()) {
         std::optional<LiteralExpr> defaultValue;
         if (auto* literal = parameter->literal())
-            defaultValue = LiteralExpr{typeKindOf(literal->getStart()),
-                                       literal->getText()};
+            defaultValue = buildLiteral(literal->getStart());
         parameters.push_back({parameter->IDENTIFIER()->getText(),
                               buildType(parameter->typeRef()),
                               locationOf(parameter->getStart()),
@@ -303,11 +342,10 @@ std::vector<Parameter> buildParameters(Parser::ArgListContext* list) {
 }
 
 std::unique_ptr<Function> buildFunction(Parser::FunctionDeclContext* context) {
-    auto result = makeNode<Function>(context);
     auto* signature = context->funcSignature();
-    result->name = signature->IDENTIFIER()->getText();
-    result->returnType = buildType(signature->typeRef());
-    result->parameters = buildParameters(signature->argList());
+    auto functionName = signature->IDENTIFIER()->getText();
+    auto returnType = buildType(signature->typeRef());
+    auto parameters = buildParameters(signature->argList());
     std::optional<std::string> typeParameter;
     if (auto* parameter = signature->externalTypeParameter()) {
         auto* name = parameter->IDENTIFIER()->getSymbol();
@@ -318,25 +356,30 @@ std::unique_ptr<Function> buildFunction(Parser::FunctionDeclContext* context) {
         }
         typeParameter = name->getText();
     }
+    std::optional<ExternalFunction> external;
     if (context->DECLARE()) {
         const auto unquote = [](auto* token) {
             const auto text = token->getSymbol()->getText();
             return text.substr(1, text.size() - 2);
         };
-        result->external = ExternalFunction{
+        external = ExternalFunction{
             unquote(context->STRING_LIT(0)),
-            context->ALIAS() ? unquote(context->STRING_LIT(1)) : result->name,
+            context->ALIAS() ? unquote(context->STRING_LIT(1)) : functionName,
             std::move(typeParameter)};
     }
-    if (auto* body = context->functionBody()) {
-        result->body = std::make_unique<Block>(buildBlock(body->block()));
-    }
-    return result;
+    std::unique_ptr<Block> body;
+    if (auto* definition = context->functionBody())
+        body = std::make_unique<Block>(buildBlock(definition->block()));
+    return std::make_unique<Function>(
+        locationOf(context->getStart()), std::move(functionName),
+        std::move(parameters), std::move(returnType), std::move(external),
+        std::move(body));
 }
 
 Class buildClass(Parser::ClassDeclContext* context) {
-    Class result{context->IDENTIFIER()->getText(),
-                 locationOf(context->getStart())};
+    Class result{};
+    result.name = context->IDENTIFIER()->getText();
+    result.location = locationOf(context->getStart());
     if (auto* parameters = context->identifierList())
         for (auto* name : parameters->IDENTIFIER())
             result.parameters.push_back(name->getText());

@@ -1,0 +1,8 @@
+function text(value as string = "a\0\n") as string
+    value
+end function
+
+function main() as int
+    text();
+    0
+end function

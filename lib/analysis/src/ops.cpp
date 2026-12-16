@@ -49,7 +49,7 @@ struct LowerExpression {
             std::get<ExpressionInfo::Variable>(info.category).id, name.name};
     }
     Op::Data operator()(const LiteralExpr& literal) const {
-        return LiteralOp{literal.spelling};
+        return LiteralOp{literal.spelling, literal.value};
     }
     Op::Data operator()(const UnaryExpr& unary) const {
         auto operand = ops.build(*unary.operand);
@@ -85,8 +85,9 @@ struct LowerExpression {
             const auto& parameter = function.parameters[i];
             const auto& literal = *parameter.defaultValue;
             args.push_back(
-                convert(std::make_unique<Op>(location, Type{literal.type},
-                                             LiteralOp{literal.spelling}),
+                convert(std::make_unique<Op>(
+                            location, Type{literal.type},
+                            LiteralOp{literal.spelling, literal.value}),
                         parameter.type));
         }
         return {function.name, std::move(args), slot, {}};

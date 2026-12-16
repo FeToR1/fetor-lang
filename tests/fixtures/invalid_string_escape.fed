@@ -1,0 +1,7 @@
+function unused() as string
+    "bad\q"
+end function
+
+function main() as int
+    0
+end function

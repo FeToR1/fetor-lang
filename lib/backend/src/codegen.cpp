@@ -307,9 +307,8 @@ class Lowerer {
             [&](const auto& node) { return lower(node, operation); },
             operation.data);
     }
-    vm::Operand lower(const LiteralOp&, const Op& operation) {
-        return constant(backend::literalValue(operation, graph_->sourceName),
-                        operation.location);
+    vm::Operand lower(const LiteralOp& literal, const Op& operation) {
+        return constant(backend::literalValue(literal), operation.location);
     }
     vm::Operand normalize(vm::Operand value, const Type& type,
                           SourceLocation location) {

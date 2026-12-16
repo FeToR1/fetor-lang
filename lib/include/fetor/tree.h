@@ -1,8 +1,10 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <variant>
@@ -55,9 +57,13 @@ struct Visitable : Node {
     }
 };
 
+using LiteralValue =
+    std::variant<bool, std::uint64_t, std::uint32_t, std::string>;
+
 struct LiteralExpr {
     TypeKind type;
     std::string spelling;
+    LiteralValue value;
 };
 
 struct Parameter {
@@ -75,18 +81,34 @@ struct Block : Visitable<Block> {
 
 template <typename T>
 struct UnaryNode {
+    UnaryNode(UnaryOperator operation, std::unique_ptr<T> operand)
+        : operation(operation), operand(std::move(operand)) {
+        if (!this->operand)
+            throw std::invalid_argument("Unary operation needs an operand");
+    }
+
     UnaryOperator operation;
     std::unique_ptr<T> operand;
 };
 
 template <typename T>
 struct ChainNode {
+    ChainNode(BinaryOperator operation, std::unique_ptr<T> first,
+              std::unique_ptr<T> second, std::vector<std::unique_ptr<T>> rest)
+        : operation(operation),
+          first(std::move(first)),
+          second(std::move(second)),
+          rest(std::move(rest)) {
+        if (!this->first || !this->second)
+            throw std::invalid_argument("Binary operation needs two operands");
+    }
+
     BinaryOperator operation;
     std::unique_ptr<T> first, second;
     std::vector<std::unique_ptr<T>> rest;
 
     template <typename Action>
-    void forEachTail(Action action) const {
+    void forEachTail(Action&& action) const {
         action(*second);
         for (const auto& operand : rest) action(*operand);
     }
@@ -98,9 +120,25 @@ struct NameExpr {
 using UnaryExpr = UnaryNode<Expression>;
 using ChainExpr = ChainNode<Expression>;
 struct AssignExpr {
+    AssignExpr(std::unique_ptr<Expression> target,
+               std::unique_ptr<Expression> value)
+        : target(std::move(target)), value(std::move(value)) {
+        if (!this->target || !this->value)
+            throw std::invalid_argument(
+                "Assignment needs a target and a value");
+    }
     std::unique_ptr<Expression> target, value;
 };
 struct ApplyExpr {
+    ApplyExpr(std::unique_ptr<Expression> base,
+              std::vector<std::unique_ptr<Expression>> arguments,
+              std::optional<Type> typeArgument)
+        : base(std::move(base)),
+          arguments(std::move(arguments)),
+          typeArgument(std::move(typeArgument)) {
+        if (!this->base)
+            throw std::invalid_argument("Application needs a base expression");
+    }
     std::unique_ptr<Expression> base;
     std::vector<std::unique_ptr<Expression>> arguments;
     std::optional<Type> typeArgument;
@@ -112,6 +150,13 @@ struct NewExpr {
     Arguments arguments;
 };
 struct MemberExpr {
+    MemberExpr(std::unique_ptr<Expression> object, std::string name)
+        : object(std::move(object)), name(std::move(name)) {
+        if (!this->object || this->name.empty())
+            throw std::invalid_argument(
+                "Member access needs an object and a name");
+    }
+
     std::unique_ptr<Expression> object;
     std::string name;
 };
@@ -128,73 +173,120 @@ struct Expression : Visitable<Expression> {
     Data data;
 };
 
+namespace detail {
+
+template <typename Child, typename Action>
+void visitOperand(const std::unique_ptr<Child>& operand, Action& action) {
+    const Child* child = operand.get();
+    action(child);
+}
+
+}  // namespace detail
+
+// Validation uses the same operand order as the regular walk, including nulls.
 template <typename Action>
-void forEachOperand(const NameExpr&, Action) {}
+void forEachOperandPointer(const NameExpr&, Action&&) {}
 template <typename Action>
-void forEachOperand(const LiteralExpr&, Action) {}
+void forEachOperandPointer(const LiteralExpr&, Action&&) {}
 template <typename T, typename Action>
-void forEachOperand(const UnaryNode<T>& unary, Action action) {
-    action(*unary.operand);
+void forEachOperandPointer(const UnaryNode<T>& unary, Action&& action) {
+    detail::visitOperand(unary.operand, action);
 }
 template <typename T, typename Action>
-void forEachOperand(const ChainNode<T>& chain, Action action) {
-    action(*chain.first);
-    chain.forEachTail(action);
+void forEachOperandPointer(const ChainNode<T>& chain, Action&& action) {
+    detail::visitOperand(chain.first, action);
+    detail::visitOperand(chain.second, action);
+    for (const auto& operand : chain.rest)
+        detail::visitOperand(operand, action);
 }
 template <typename Action>
-void forEachOperand(const AssignExpr& assignment, Action action) {
-    action(*assignment.target);
-    action(*assignment.value);
+void forEachOperandPointer(const AssignExpr& assignment, Action&& action) {
+    detail::visitOperand(assignment.target, action);
+    detail::visitOperand(assignment.value, action);
 }
 template <typename Action>
-void forEachOperand(const ApplyExpr& apply, Action action) {
-    action(*apply.base);
-    for (const auto& argument : apply.arguments) action(*argument);
+void forEachOperandPointer(const ApplyExpr& apply, Action&& action) {
+    detail::visitOperand(apply.base, action);
+    for (const auto& argument : apply.arguments)
+        detail::visitOperand(argument, action);
 }
 template <typename Action>
-void forEachOperand(const MemberExpr& member, Action action) {
-    action(*member.object);
+void forEachOperandPointer(const MemberExpr& member, Action&& action) {
+    detail::visitOperand(member.object, action);
 }
 template <typename Action>
-void forEachOperand(const NewExpr& creation, Action action) {
-    for (const auto& argument : creation.arguments) action(*argument);
+void forEachOperandPointer(const NewExpr& creation, Action&& action) {
+    for (const auto& argument : creation.arguments)
+        detail::visitOperand(argument, action);
 }
 template <typename Action>
-void forEachOperand(const BaseExpr& base, Action action) {
-    for (const auto& argument : base.arguments) action(*argument);
+void forEachOperandPointer(const BaseExpr& base, Action&& action) {
+    for (const auto& argument : base.arguments)
+        detail::visitOperand(argument, action);
 }
 template <typename Action>
-void forEachOperand(const Expression& expression, Action action) {
-    std::visit([&](const auto& node) { forEachOperand(node, action); },
+void forEachOperandPointer(const Expression& expression, Action&& action) {
+    std::visit([&](const auto& node) { forEachOperandPointer(node, action); },
                expression.data);
+}
+
+template <typename OperandNode, typename Action>
+auto forEachOperand(const OperandNode& node, Action&& action)
+    -> decltype(forEachOperandPointer(node, action), void()) {
+    forEachOperandPointer(node, [&](const auto* operand) { action(*operand); });
 }
 
 // A block's final expression without ';' completes the enclosing function.
 struct Result : Visitable<Result> {
-    using Visitable::Visitable;
-    std::unique_ptr<Expression> value;
+    Result(SourceLocation location, std::unique_ptr<Expression> value)
+        : Visitable(location), value(std::move(value)) {
+        if (!this->value) throw std::invalid_argument("Result needs a value");
+    }
+    const std::unique_ptr<Expression> value;
 };
 
 struct Declaration : Visitable<Declaration> {
-    using Visitable::Visitable;
-    std::vector<std::string> names;
-    Type type;
+    Declaration(SourceLocation location, std::vector<std::string> names,
+                Type type)
+        : Visitable(location), names(std::move(names)), type(std::move(type)) {
+        if (this->names.empty() || this->type == Type{} || this->type.isVoid())
+            throw std::invalid_argument(
+                "Declaration needs names and a value type");
+    }
+    const std::vector<std::string> names;
+    const Type type;
 };
 
 struct If : Visitable<If> {
-    using Visitable::Visitable;
-    std::unique_ptr<Expression> condition;
-    Block thenBody;
-    std::optional<Block> elseBody;
+    If(SourceLocation location, std::unique_ptr<Expression> condition,
+       Block thenBody, std::optional<Block> elseBody)
+        : Visitable(location),
+          condition(std::move(condition)),
+          thenBody(std::move(thenBody)),
+          elseBody(std::move(elseBody)) {
+        if (!this->condition)
+            throw std::invalid_argument("If needs a condition");
+    }
+    const std::unique_ptr<Expression> condition;
+    const Block thenBody;
+    const std::optional<Block> elseBody;
 };
 
 enum class LoopKind { While, DoWhile, DoUntil };
 
 struct Loop : Visitable<Loop> {
-    using Visitable::Visitable;
-    LoopKind kind = LoopKind::While;
-    std::unique_ptr<Expression> condition;
-    Block body;
+    Loop(SourceLocation location, LoopKind kind,
+         std::unique_ptr<Expression> condition, Block body)
+        : Visitable(location),
+          kind(kind),
+          condition(std::move(condition)),
+          body(std::move(body)) {
+        if (!this->condition)
+            throw std::invalid_argument("Loop needs a condition");
+    }
+    const LoopKind kind;
+    const std::unique_ptr<Expression> condition;
+    const Block body;
 };
 
 struct Break : Visitable<Break> {
@@ -208,12 +300,27 @@ struct ExternalFunction {
 };
 
 struct Function : Visitable<Function> {
-    using Visitable::Visitable;
-    std::string name;
-    std::vector<Parameter> parameters;
-    Type returnType;
-    std::optional<ExternalFunction> external;
-    std::string displayName;  // Qualified name of a concrete member.
+    Function(SourceLocation location, std::string name,
+             std::vector<Parameter> parameters, Type returnType,
+             std::optional<ExternalFunction> external,
+             std::unique_ptr<Block> body, std::string displayName = {})
+        : Visitable(location),
+          name(std::move(name)),
+          parameters(std::move(parameters)),
+          returnType(std::move(returnType)),
+          external(std::move(external)),
+          displayName(std::move(displayName)),
+          body(std::move(body)) {
+        if (this->name.empty() || this->returnType == Type{} ||
+            (this->external && this->body))
+            throw std::invalid_argument("Invalid function declaration");
+    }
+
+    const std::string name;
+    const std::vector<Parameter> parameters;
+    const Type returnType;
+    const std::optional<ExternalFunction> external;
+    const std::string displayName;  // Qualified name of a concrete member.
     bool isTypeParameter(const Type& type) const {
         const auto* name = type.customName();
         return external && external->typeParameter && name &&
@@ -221,7 +328,7 @@ struct Function : Visitable<Function> {
                type.arguments().empty();
     }
     bool isConstructor() const { return returnType.isVoid(); }
-    std::unique_ptr<Block> body;  // nullptr means a declaration without a body.
+    const std::unique_ptr<Block> body;  // nullptr means a declaration without a body.
 };
 
 struct Field {

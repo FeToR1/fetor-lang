@@ -1,0 +1,5 @@
+class Base{T}
+    function choose(value as T = 0) as T
+        value
+    end function
+end class

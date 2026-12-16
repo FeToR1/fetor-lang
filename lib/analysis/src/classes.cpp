@@ -4,6 +4,8 @@
 #include <functional>
 #include <utility>
 
+#include "parameters.h"
+
 namespace fetor::detail {
 namespace {
 
@@ -111,19 +113,12 @@ void Classes::checkDefinition(Definition& definition) {
         error(source, type.location,
               "Only one constructor is allowed per class");
     const auto checkParameters = [&](const std::vector<Parameter>& signature) {
-        std::set<std::string> names;
-        bool optional = false;
-        for (const auto& parameter : signature) {
+        for (const auto& parameter : signature)
             validate(parameter.type, source, parameter.location, &type);
-            if (!names.insert(parameter.name).second)
-                error(source, parameter.location,
-                      "Duplicate parameter '" + parameter.name + "'");
-            if (parameter.defaultValue)
-                optional = true;
-            else if (optional)
-                error(source, parameter.location,
-                      "A required parameter cannot follow a default value");
-        }
+        checkParameterList(signature, [&](SourceLocation location,
+                                          const std::string& message) {
+            error(source, location, message);
+        });
     };
     for (const auto& constructor : type.constructors) {
         if (constructor.baseCall && !type.parent)
@@ -191,27 +186,24 @@ const Function* Classes::addFunction(const Definition& definition,
                                      const Type& result, const Block* body,
                                      const Expression* baseCall, bool hasParent,
                                      const Function* declaration) {
-    auto signature = std::make_unique<Function>(location);
-    signature->displayName = owner.toString() + "." + name;
+    std::string symbol;
     do {
-        signature->name = "__member_" + std::to_string(nextSymbol_++);
-    } while (!symbols_.insert(signature->name).second);
-    signature->parameters.push_back(
-        {"self", owner, signature->location, {}, true});
+        symbol = "__member_" + std::to_string(nextSymbol_++);
+    } while (!symbols_.insert(symbol).second);
+    std::vector<Parameter> concreteParameters{
+        {"self", owner, location, {}, true}};
     for (auto parameter : parameters) {
         parameter.type = substitute(parameter.type, owner);
-        if (parameter.defaultValue) {
-            const Type defaultType{parameter.defaultValue->type};
-            if (defaultType != parameter.type &&
-                !(defaultType.isIntegerScalar() &&
-                  parameter.type.isIntegerScalar()))
-                error(*definition.source, parameter.location,
-                      "Default value must match the parameter type");
-        }
-        signature->parameters.push_back(std::move(parameter));
+        if (!defaultMatchesType(parameter))
+            error(*definition.source, parameter.location,
+                  "Default value must match the parameter type");
+        concreteParameters.push_back(std::move(parameter));
     }
-    signature->returnType = substitute(result, owner);
-    if (declaration) signature->external = declaration->external;
+    auto signature = std::make_unique<Function>(
+        location, std::move(symbol), std::move(concreteParameters),
+        substitute(result, owner),
+        declaration ? declaration->external : std::nullopt, nullptr,
+        owner.toString() + "." + name);
     std::unique_ptr<Expression> implicitBaseCall;
     if (hasParent && !baseCall) {
         implicitBaseCall =
@@ -256,7 +248,7 @@ const ConcreteClass* Classes::resolve(const Type& type,
     }
     auto& entry = concrete_[type];
     const auto& syntax = *definition.syntax;
-    ConcreteClass concrete{type};
+    ConcreteClass concrete{type, nullptr, {}, {}, nullptr};
     if (syntax.parent) {
         const auto parent = substitute(*syntax.parent, type);
         concrete.parent = resolve(parent, *definition.source, syntax.location);
@@ -353,7 +345,7 @@ bool Classes::converts(const Type& from, const Type& to) const {
 void Classes::exportLayouts() {
     for (const auto& [name, concrete] : concrete_) {
         if (!concrete) continue;
-        ClassLayout layout{concrete->type};
+        ClassLayout layout{concrete->type, std::nullopt, {}, {}};
         if (concrete->parent) layout.parent = concrete->parent->type;
         for (const auto& field : concrete->fields)
             layout.fields.push_back(field.field);

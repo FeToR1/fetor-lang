@@ -1,16 +1,12 @@
 #pragma once
 
-#include <optional>
-#include <string>
-
 #include "fetor/ir.h"
 #include "fetor/op.h"
 
 namespace fetor::backend {
 
 // Adapts checked language values and operators to the current VM.
-vm::ConstantValue literalValue(const Op& operation, const std::string& source);
-std::optional<bool> booleanLiteral(const Op& operation);
+vm::ConstantValue literalValue(const LiteralOp& literal);
 vm::IntegerFormat integerFormat(const Type& type);
 std::uint64_t typeDescriptor(const Type& type);
 vm::Comparison comparison(BinaryOperator operation, const Type& type);

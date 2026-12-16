@@ -1,55 +1,18 @@
 #include "target.h"
 
 #include <stdexcept>
-#include <string_view>
-
-#include "fetor/integer.h"
-#include "fetor/source.h"
+#include <type_traits>
 
 namespace fetor::backend {
-std::optional<bool> booleanLiteral(const Op& operation) {
-    if (const auto* value = std::get_if<LiteralOp>(&operation.data);
-        value && operation.type.isScalar(TypeKind::Bool))
-        return value->spelling == "true";
-    return std::nullopt;
-}
-
-vm::ConstantValue literalValue(const Op& operation, const std::string& source) {
-    const auto& spelling = std::get<LiteralOp>(operation.data).spelling;
-    const auto fail = [&](const char* message) {
-        throw AnalysisError{source, operation.location, message};
-    };
-    if (const auto value = booleanLiteral(operation)) return *value;
-    if (operation.type.isScalar(TypeKind::Char)) {
-        // The frontend guarantees one Unicode code point.
-        const auto bytes =
-            std::string_view(spelling).substr(1, spelling.size() - 2);
-        std::uint32_t codepoint = static_cast<unsigned char>(bytes.front());
-        if (bytes.size() > 1) {
-            codepoint &= (1u << (7 - bytes.size())) - 1;
-            for (std::size_t i = 1; i < bytes.size(); ++i)
-                codepoint = (codepoint << 6) |
-                            (static_cast<unsigned char>(bytes[i]) & 0x3f);
-        }
-        return codepoint;
-    }
-    if (operation.type.isScalar(TypeKind::String)) {
-        constexpr std::string_view escapes = "nrt0\\\"";
-        constexpr std::string_view values{"\n\r\t\0\\\"", 6};
-        std::string bytes;
-        for (std::size_t i = 1; i + 1 < spelling.size(); ++i) {
-            auto character = spelling[i];
-            if (character == '\\') {
-                const auto escape = escapes.find(spelling[++i]);
-                if (escape == std::string_view::npos)
-                    fail("Unsupported string escape");
-                character = values[escape];
-            }
-            bytes.push_back(character);
-        }
-        return bytes;
-    }
-    return parseInteger(spelling).value;
+vm::ConstantValue literalValue(const LiteralOp& literal) {
+    return std::visit(
+        [](const auto& value) -> vm::ConstantValue {
+            if constexpr (std::is_integral_v<std::decay_t<decltype(value)>>)
+                return static_cast<std::uint64_t>(value);
+            else
+                return value;
+        },
+        literal.value);
 }
 
 vm::IntegerFormat integerFormat(const Type& type) {

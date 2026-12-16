@@ -20,6 +20,7 @@ struct LocalBinding {
 
 struct LiteralOp {
     std::string spelling;
+    LiteralValue value;
 };
 struct ConvertOp {
     OpPtr value;

@@ -1,0 +1,4 @@
+function main() as int
+    call(0);
+    0
+end function
