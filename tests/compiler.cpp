@@ -119,12 +119,12 @@ void checkClasses() {
 
 void checkCodegen() {
     const auto repl = analyzeFiles(
-        {"examples/main.fed", "examples/fibonacci.fed", "vm/io.fed"});
+        {"examples/repl.fed", "examples/fibonacci.fed", "vm/io.fed"});
     const auto raw = compile(repl, false);
     auto optimized = compile(repl, true);
     const auto assembly = listing(optimized);
     for (const auto* text :
-         {"    call repl_entry", "    call fib_entry",
+         {"    call main_entry", "    call fib_entry",
           "    call fibOnArrays_entry", "    call input", "    call print",
           "    allocarray", "[section name=fetor_debug]"})
         require(assembly.find(text) != std::string::npos,
