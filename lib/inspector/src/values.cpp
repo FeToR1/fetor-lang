@@ -173,10 +173,9 @@ std::string FrameInspector::object(std::uint64_t word, std::size_t& budget) {
     const auto header = memory_.memory("Data", reference, vm::objectHeaderSize);
     const auto table = static_cast<std::uint32_t>(
         MachineView::bigEndian(header, 0, vm::addressSize));
-    const auto found = debug_.classes.find(table);
-    if (found == debug_.classes.end())
-        throw CommandError("Unknown object method table");
-    const auto& object = found->second;
+    const auto* type = debug_.classAt(table);
+    if (!type) throw CommandError("Unknown object method table");
+    const auto& object = *type;
     if (object.fields.size() !=
         MachineView::bigEndian(header, vm::addressSize, vm::addressSize))
         throw CommandError("Object field count does not match its type");
@@ -213,22 +212,36 @@ Frame FrameInspector::current() {
     return result;
 }
 
+std::optional<FrameInspector::FrameLink> FrameInspector::readFrameLink(
+    const Frame& frame) {
+    if (frame.fp < vm::frameHeaderSize) return std::nullopt;
+    const auto header = memory_.memory(
+        "Data", frame.fp - vm::frameHeaderSize, vm::frameHeaderSize);
+    return FrameLink{
+        static_cast<std::uint32_t>(
+            MachineView::bigEndian(header, 0, vm::addressSize)),
+        static_cast<std::uint32_t>(MachineView::bigEndian(
+            header, vm::frameReturnAddressOffset, vm::addressSize))};
+}
+
+std::optional<std::uint32_t> FrameInspector::returnAddress(const Frame& frame) {
+    if (const auto link = readFrameLink(frame)) return link->returnAddress;
+    return std::nullopt;
+}
+
 std::vector<Frame> FrameInspector::frames() {
     std::vector<Frame> result;
     auto frame = current();
     while (frame.function) {
         result.push_back(frame);
-        if (frame.fp < vm::frameHeaderSize)
-            throw CommandError("Invalid frame chain");
-        const auto header = memory_.memory(
-            "Data", frame.fp - vm::frameHeaderSize, vm::frameHeaderSize);
-        const auto previous = static_cast<std::uint32_t>(
-            MachineView::bigEndian(header, 0, vm::addressSize));
-        const auto pc = static_cast<std::uint32_t>(MachineView::bigEndian(
-            header, vm::frameReturnAddressOffset, vm::addressSize));
-        if (!previous) break;
-        if (previous >= frame.fp) throw CommandError("Invalid caller frame");
-        frame = {debug_.functionAt(pc), debug_.instructionAt(pc), pc, previous};
+        const auto link = readFrameLink(frame);
+        if (!link) throw CommandError("Invalid frame chain");
+        if (!link->previous) break;
+        if (link->previous >= frame.fp)
+            throw CommandError("Invalid caller frame");
+        const auto pc = link->returnAddress;
+        frame = {debug_.functionAt(pc), debug_.instructionAt(pc), pc,
+                 link->previous};
     }
     return result;
 }
@@ -278,9 +291,10 @@ std::string FrameInspector::read(const Frame& frame, Binding binding) {
 
 void SourceDebugger::variables(std::ostream& output, bool parameters,
                                const std::string& name) {
-    const auto frame = current();
+    const auto frame = frames_.current();
     if (!frame.function) throw CommandError("No current source function");
-    auto bindings = parameters ? std::vector<Binding>{} : visible(frame);
+    auto bindings =
+        parameters ? std::vector<Binding>{} : frames_.visible(frame);
     if (parameters)
         for (const auto& parameter : frame.function->parameters)
             bindings.push_back({&parameter, true});
@@ -293,7 +307,7 @@ void SourceDebugger::variables(std::ostream& output, bool parameters,
         shown = true;
         output << variable.name;
         if (name.empty()) output << ": " << variable.type.name();
-        output << " = " << read(frame, binding) << '\n';
+        output << " = " << frames_.read(frame, binding) << '\n';
     }
     if (!shown) {
         if (!name.empty())

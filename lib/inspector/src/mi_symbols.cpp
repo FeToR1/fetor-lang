@@ -24,7 +24,7 @@ std::filesystem::path breakpointFile(const DebugInfo& info,
 
     // cppdbg can send just the basename for GDB source breakpoints.
     std::set<std::filesystem::path> matches;
-    for (const auto& function : info.functions) {
+    for (const auto& function : info.functions()) {
         const auto candidate = std::filesystem::u8path(function.source.file);
         if (candidate.filename() == requested)
             matches.insert(

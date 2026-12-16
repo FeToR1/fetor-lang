@@ -33,6 +33,9 @@ constexpr auto exitGracePeriod = 2s;
 #ifdef _WIN32
 struct Handle {
     HANDLE value = nullptr;
+    Handle() = default;
+    Handle(const Handle&) = delete;
+    Handle& operator=(const Handle&) = delete;
     ~Handle() { close(); }
     void close() {
         if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value);
@@ -79,6 +82,8 @@ constexpr int childSetupFailure = 127;
 
 struct Pipe {
     int ends[2] = {-1, -1};
+    Pipe(const Pipe&) = delete;
+    Pipe& operator=(const Pipe&) = delete;
     Pipe() {
         if (pipe(ends)) throw std::runtime_error(std::strerror(errno));
         if (fcntl(ends[0], F_SETFD, FD_CLOEXEC) < 0 ||

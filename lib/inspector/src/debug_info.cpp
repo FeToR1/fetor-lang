@@ -189,20 +189,73 @@ std::string DebugType::name() const {
     return result;
 }
 
+DebugInfo::DebugInfo(Records records) : records_(std::move(records)) {
+    std::uint32_t end = 0;
+    std::vector<std::vector<bool>> present;
+    present.reserve(functions().size());
+    for (const auto& function : functions()) {
+        if (function.entry < end || function.entry >= function.end ||
+            function.end > vm::bankSize)
+            Reader::fail("invalid or overlapping function ranges");
+        end = function.end;
+        for (const auto& expression : function.expressions)
+            if (expression.entry < function.entry || expression.entry >= end)
+                Reader::fail("expression outside its function");
+        present.emplace_back(function.expressions.size());
+    }
+    end = 0;
+    std::size_t owner = 0;
+    for (const auto& instruction : instructions()) {
+        if (instruction.begin < end || instruction.begin >= instruction.end ||
+            instruction.end > vm::bankSize)
+            Reader::fail("invalid instruction ranges");
+        end = instruction.end;
+        if (!instruction.expression) continue;
+        while (owner < functions().size() &&
+               functions()[owner].end <= instruction.begin)
+            ++owner;
+        if (owner == functions().size())
+            Reader::fail("invalid expression ID");
+        const auto& function = functions()[owner];
+        if (instruction.begin < function.entry || end > function.end ||
+            *instruction.expression >= function.expressions.size())
+            Reader::fail("invalid expression ID");
+        present[owner][*instruction.expression] = true;
+    }
+    for (std::size_t i = 0; i < functions().size(); ++i) {
+        auto& function = records_.functions[i];
+        auto& entries = function.executableEntries_;
+        entries.clear();
+        const auto& groups = present[i];
+        for (std::size_t id = 0; id < groups.size(); ++id)
+            if (groups[id]) entries.push_back(function.expressions[id].entry);
+    }
+}
+
+const DebugClass* DebugInfo::classAt(std::uint32_t table) const {
+    const auto found = records_.classes.find(table);
+    return found == records_.classes.end() ? nullptr : &found->second;
+}
+
 const DebugFunction* DebugInfo::functionAt(std::uint32_t address) const {
-    for (const auto& function : functions)
-        if (function.entry <= address && address < function.end)
-            return &function;
-    return nullptr;
+    const auto& table = functions();
+    const auto found = std::upper_bound(table.begin(), table.end(), address,
+                                        [](auto value, const auto& function) {
+                                            return value < function.entry;
+                                        });
+    if (found == table.begin()) return nullptr;
+    const auto& function = *std::prev(found);
+    return address < function.end ? &function : nullptr;
 }
 
 const DebugInstruction* DebugInfo::instructionAt(std::uint32_t address) const {
+    const auto& table = instructions();
     const auto found =
-        std::upper_bound(instructions.begin(), instructions.end(), address,
+        std::upper_bound(table.begin(), table.end(), address,
                          [](auto value, const auto& instruction) {
                              return value < instruction.begin;
                          });
-    if (found == instructions.begin()) return nullptr;
+    if (found == table.begin()) return nullptr;
     const auto& result = *std::prev(found);
     return address < result.end ? &result : nullptr;
 }
@@ -220,12 +273,9 @@ std::vector<std::uint32_t> DebugInfo::lineAddresses(
     };
     std::set<std::uint32_t> addresses;
     std::set<std::pair<std::uint32_t, std::uint32_t>> groups;
-    for (const auto& instruction : instructions) {
+    for (const auto& instruction : instructions()) {
         if (!instruction.expression) continue;
         const auto* function = functionAt(instruction.begin);
-        if (!function ||
-            *instruction.expression >= function->expressions.size())
-            continue;
         const auto& expression = function->expressions[*instruction.expression];
         if (matches(expression.source)) {
             addresses.insert(expression.entry);
@@ -249,14 +299,11 @@ std::map<std::uint32_t, std::uint32_t> DebugInfo::sourceLines(
         return it->second;
     };
     std::map<std::uint32_t, std::uint32_t> lines;
-    for (const auto& instruction : instructions) {
+    for (const auto& instruction : instructions()) {
         if (matches(instruction.source))
             lines.try_emplace(instruction.begin, instruction.source.line);
         if (!instruction.expression) continue;
         const auto* function = functionAt(instruction.begin);
-        if (!function ||
-            *instruction.expression >= function->expressions.size())
-            continue;
         const auto& expression = function->expressions[*instruction.expression];
         if (matches(expression.source))
             lines.insert_or_assign(expression.entry, expression.source.line);
@@ -275,7 +322,7 @@ DebugInfo DebugInfo::decode(const std::vector<unsigned char>& payload) {
     if (reader.remaining() < debugSignature.size() ||
         reader.bytes(debugSignature.size()) != debugSignature)
         Reader::fail("unrecognized debug signature; rebuild the binary");
-    DebugInfo result;
+    Records result;
     const auto functions = reader.word(), instructions = reader.word();
     reader.records(functions, minFunctionSize);
     for (std::uint32_t i = 0; i < functions; ++i) {
@@ -286,10 +333,6 @@ DebugInfo DebugInfo::decode(const std::vector<unsigned char>& payload) {
         function.entry = reader.word();
         function.end = reader.word();
         function.frameBytes = reader.word();
-        if (function.entry >= function.end || function.end > vm::bankSize ||
-            (!result.functions.empty() &&
-             function.entry < result.functions.back().end))
-            Reader::fail("invalid or overlapping function ranges");
         const auto parameters = reader.word(), locals = reader.word(),
                    expressions = reader.word();
         reader.records(parameters, minVariableSize);
@@ -309,9 +352,6 @@ DebugInfo DebugInfo::decode(const std::vector<unsigned char>& payload) {
             expression.source = reader.source();
             expression.entry = reader.word();
             expression.visible = reader.ids();
-            if (expression.entry < function.entry ||
-                expression.entry >= function.end)
-                Reader::fail("expression outside its function");
             for (const auto id : expression.visible)
                 if (!ids.count(id)) Reader::fail("unknown visible variable");
             function.expressions.push_back(std::move(expression));
@@ -327,22 +367,16 @@ DebugInfo DebugInfo::decode(const std::vector<unsigned char>& payload) {
         if (expression != noExpressionId) instruction.expression = expression;
         instruction.source = reader.source();
         instruction.initialized = reader.ids();
-        if (instruction.begin >= instruction.end ||
-            instruction.end > vm::bankSize ||
-            (!result.instructions.empty() &&
-             instruction.begin != result.instructions.back().end))
+        if (!result.instructions.empty() &&
+            instruction.begin != result.instructions.back().end)
             Reader::fail("invalid instruction ranges");
-        const auto* owner = result.functionAt(instruction.begin);
-        if (instruction.expression &&
-            (!owner || *instruction.expression >= owner->expressions.size()))
-            Reader::fail("invalid expression ID");
         result.instructions.push_back(std::move(instruction));
     }
     const auto count = reader.word();
     reader.records(count, 16);
     for (std::uint32_t i = 0; i < count; ++i) {
         const auto table = reader.word();
-        DebugClass object{reader.type()};
+        DebugClass object{reader.type(), {}};
         if (table > vm::bankSize - vm::addressSize ||
             !object.type.ranks.empty())
             Reader::fail("invalid class description");
@@ -356,7 +390,7 @@ DebugInfo DebugInfo::decode(const std::vector<unsigned char>& payload) {
             Reader::fail("duplicate class method table");
     }
     if (reader.remaining()) Reader::fail("unexpected debug section trailer");
-    return result;
+    return DebugInfo(std::move(result));
 }
 
 std::optional<DebugInfo> DebugInfo::load(const std::filesystem::path& binary) {

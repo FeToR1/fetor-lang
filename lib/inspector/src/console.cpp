@@ -1,32 +1,37 @@
 #include "console.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
 #include <iomanip>
 #include <istream>
 #include <limits>
 #include <ostream>
 #include <sstream>
+#include <string_view>
 
 #include "session.h"
 #include "source_debugger.h"
 
 namespace fetor::inspect {
-namespace {
-std::uint32_t number(const std::string& text) {
-    try {
-        const auto value = Machine::integer(text);
-        if (value > std::numeric_limits<std::uint32_t>::max())
-            throw std::out_of_range("Expected a 32-bit address or count");
-        return static_cast<std::uint32_t>(value);
-    } catch (const std::out_of_range&) {
+std::uint32_t parseConsoleNumber(const std::string& text) {
+    std::string_view digits(text);
+    const auto prefix = digits.substr(0, 2);
+    const bool hexadecimal = prefix == "0x" || prefix == "0X";
+    if (hexadecimal) digits.remove_prefix(2);
+    std::uint32_t value = 0;
+    const auto end = digits.data() + digits.size();
+    const auto parsed =
+        std::from_chars(digits.data(), end, value, hexadecimal ? 16 : 10);
+    if (parsed.ec == std::errc::result_out_of_range && parsed.ptr == end)
         throw std::invalid_argument("Number exceeds 32 bits");
-    } catch (const std::invalid_argument&) {
+    if (parsed.ec != std::errc{} || parsed.ptr != end)
         throw std::invalid_argument(
             "Expected a decimal or hexadecimal 32-bit number");
-    }
+    return value;
 }
 
+namespace {
 void stopped(const Machine& machine, std::ostream& output) {
     if (machine.finished()) {
         output << "Program finished.\n";
@@ -108,8 +113,8 @@ bool execute(const std::vector<std::string>& words, std::ostream& output,
             output << name << " = " << Machine::address(value) << '\n';
     } else if (command == "mem" || command == "disasm") {
         count(command == "mem" ? 4 : 3);
-        const auto begin = number(words[words.size() - 2]);
-        const auto bytes = number(words.back());
+        const auto begin = parseConsoleNumber(words[words.size() - 2]);
+        const auto bytes = parseConsoleNumber(words.back());
         if (!bytes || bytes > std::numeric_limits<std::uint32_t>::max() - begin)
             throw std::invalid_argument("Invalid memory range");
         if (command == "mem") {
@@ -132,7 +137,7 @@ bool execute(const std::vector<std::string>& words, std::ostream& output,
         }
     } else if (command == "break") {
         count(2);
-        const auto target = number(words[1]);
+        const auto target = parseConsoleNumber(words[1]);
         const auto id = machine.addBreakpoint(target);
         output << "Breakpoint " << id << " at " << Machine::address(target)
                << ".\n";
@@ -147,7 +152,7 @@ bool execute(const std::vector<std::string>& words, std::ostream& output,
     } else if (command == "delete" || command == "enable" ||
                command == "disable") {
         count(2);
-        const auto id = number(words[1]);
+        const auto id = parseConsoleNumber(words[1]);
         if (command == "delete")
             machine.removeBreakpoint(id);
         else

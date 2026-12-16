@@ -234,8 +234,8 @@ int backend() {
     return 0;
 }
 
-DebugInfo symbols() {
-    DebugInfo result;
+DebugInfo::Records symbols() {
+    DebugInfo::Records result;
     DebugFunction main;
     main.name = "main";
     main.entry = 7;
@@ -268,11 +268,11 @@ DebugInfo symbols() {
 }
 
 void checkValues(const std::string& executable) {
-    auto debug = symbols();
-    debug.classes.emplace(300, DebugClass{{"Truck<int>", {}},
-                                          {{"id", {"int", {}}},
-                                           {"capacity", {"int", {}}},
-                                           {"next", {"Vehicle<int>", {}}}}});
+    auto records = symbols();
+    records.classes.emplace(300, DebugClass{{"Truck<int>", {}},
+                                            {{"id", {"int", {}}},
+                                             {"capacity", {"int", {}}},
+                                             {"next", {"Vehicle<int>", {}}}}});
     const std::vector<std::pair<std::string, DebugType>> values = {
         {"truth", {"bool", {}}},     {"huge", {"ulong", {}}},
         {"negative", {"long", {}}},  {"text", {"string", {}}},
@@ -281,7 +281,7 @@ void checkValues(const std::string& executable) {
         {"matrix", {"int", {2}}},    {"nested", {"int", {1, 1}}},
         {"literal", {"string", {}}}, {"bad", {"int", {1}}},
         {"pending", {"int", {}}},    {"vehicle", {"Vehicle<int>", {}}}};
-    auto& main = debug.functions[0];
+    auto& main = records.functions[0];
     main.frameBytes = 128;
     for (std::size_t i = 0; i < values.size(); ++i) {
         const auto id = static_cast<std::uint32_t>(i + 1);
@@ -293,9 +293,10 @@ void checkValues(const std::string& executable) {
         for (auto& expression : main.expressions)
             expression.visible.push_back(id);
         if (values[i].first != "pending")
-            for (auto& instruction : debug.instructions)
+            for (auto& instruction : records.instructions)
                 instruction.initialized.push_back(id);
     }
+    const DebugInfo debug(std::move(records));
     std::ostringstream output;
     Session session({executable, "--fake"}, std::chrono::seconds(3), output);
     std::istringstream commands(
@@ -318,12 +319,13 @@ void checkValues(const std::string& executable) {
 }
 
 void checkShadow(const std::string& executable) {
-    auto debug = symbols();
-    debug.functions[0].locals.push_back(
+    auto records = symbols();
+    records.functions[0].locals.push_back(
         {99, "x", {"int", {}}, 112, {"examples/debug/main.fed", 4, 0}});
-    debug.functions[0].expressions[1].visible = {99};
-    for (auto& instruction : debug.instructions)
+    records.functions[0].expressions[1].visible = {99};
+    for (auto& instruction : records.instructions)
         if (instruction.expression == 1) instruction.initialized.push_back(99);
+    const DebugInfo debug(std::move(records));
     std::ostringstream output;
     Session session({executable, "--fake"}, std::chrono::seconds(3), output);
     std::istringstream commands("start\nnext\nprint x\nnext\nprint x\nquit\n");
@@ -334,13 +336,14 @@ void checkShadow(const std::string& executable) {
 }
 
 void checkMiSymbols() {
-    auto debug = symbols();
+    auto records = symbols();
     DebugFunction callee{};
     callee.name = "callee";
     callee.entry = 0x70;
     callee.end = 0x71;
     callee.source = {"examples/debug/flow.fed", 2, 0};
-    debug.functions.push_back(callee);
+    records.functions.push_back(callee);
+    const DebugInfo debug(std::move(records));
     std::istringstream input(
         "0 1-fetor-line-addresses \"main.fed\" 5\n"
         "0 2-fetor-line-addresses \"examples/debug/main.fed\" 99\n"
@@ -388,13 +391,14 @@ void checkMiSymbols() {
 }
 
 void checkTemporaryPoints(const std::string& executable) {
-    auto debug = symbols();
+    auto records = symbols();
     DebugFunction caller;
     caller.name = "caller";
-    caller.source = debug.functions[0].source;
+    caller.source = records.functions[0].source;
     caller.entry = 0;
     caller.end = 7;
-    debug.functions.push_back(caller);
+    records.functions.insert(records.functions.begin(), std::move(caller));
+    const DebugInfo debug(std::move(records));
     std::ostringstream output;
     Session session({executable, "--fake"}, std::chrono::seconds(3), output);
     std::istringstream commands(
@@ -419,11 +423,10 @@ int main(int argc, char** argv) {
         checkShadow(executable);
         checkMiSymbols();
         checkTemporaryPoints(executable);
-        const auto debug = symbols();
+        const DebugInfo debug(symbols());
         std::ostringstream output;
-        Session session(
-            {std::filesystem::absolute(argv[0]).u8string(), "--fake"},
-            std::chrono::seconds(3), output);
+        Session session({executable, "--fake"}, std::chrono::seconds(3),
+                        output);
         std::istringstream commands(
             "\xef\xbb\xbf"
             "start\nwhere 0\nbt\nnext\nbreakline 5\nnext\nbreaks\ndeleteline "
@@ -440,6 +443,18 @@ int main(int argc, char** argv) {
                         text);
         require(text.find("Error:") == std::string::npos,
                 "Source command failed: " + text);
+        std::ostringstream invalidOutput;
+        Session invalidSession({executable, "--fake"}, std::chrono::seconds(3),
+                               invalidOutput);
+        std::istringstream invalidCommands(
+            "where 18446744073709551616\n"
+            "breakline 18446744073709551616\n"
+            "help\nquit\n");
+        console(invalidSession, invalidCommands, invalidOutput, false, &debug);
+        require(invalidOutput.str().find(
+                    "Error: Number exceeds 32 bits\n"
+                    "Error: Number exceeds 32 bits\nrun ") != std::string::npos,
+                "Overflow in source commands must leave the session usable");
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

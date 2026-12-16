@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <set>
 
 #include "debug_info.h"
@@ -23,10 +24,18 @@ class FrameInspector {
         : memory_(machine), debug_(info) {}
     Frame current();
     std::vector<Frame> frames();  // Current frame first.
+    std::optional<std::uint32_t> returnAddress(const Frame& frame);
     std::vector<Binding> visible(const Frame& frame) const;
     std::string read(const Frame& frame, Binding binding);
 
    private:
+    struct FrameLink {
+        std::uint32_t previous;
+        std::uint32_t returnAddress;
+    };
+    std::optional<FrameLink> readFrameLink(const Frame& frame);
+
+    // The caller owns the transport view and decoded metadata.
     MachineView& memory_;
     const DebugInfo& debug_;
     std::set<std::uint32_t> activeObjects_;

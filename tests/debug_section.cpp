@@ -105,9 +105,9 @@ void checkMetadata(bool optimized) {
     require(payload.labels.size() == program.code.size(),
             "Debug addresses must reuse program labels");
     const auto info = DebugInfo::decode(payload.bytes);
-    require(info.functions.size() == 3 && !info.instructions.empty() &&
-                info.instructions.front().begin == 0 &&
-                info.instructions.back().end == payload.codeEnd,
+    require(info.functions().size() == 3 && !info.instructions().empty() &&
+                info.instructions().front().begin == 0 &&
+                info.instructions().back().end == payload.codeEnd,
             "Debug address ranges must cover the emitted code");
 
     const auto* work = info.functionAt(payload.labels.at("work_entry"));
@@ -204,13 +204,13 @@ void checkClassMetadata() {
     const auto payload = assembleMetadata(program, listing(program));
     const auto info = DebugInfo::decode(payload.bytes);
     const auto address = payload.labels.at(program.methodTables.front().label);
-    const auto& object = info.classes.at(address);
+    const auto* object = info.classAt(address);
     require(
-        info.instructions.back().end == payload.codeEnd &&
-            object.type.name() == "Truck{int}" && object.fields.size() == 2 &&
-            object.fields[0].name == "id" &&
-            object.fields[0].type.name() == "int" &&
-            object.fields[1].name == "capacity",
+        info.instructions().back().end == payload.codeEnd && object &&
+            object->type.name() == "Truck{int}" && object->fields.size() == 2 &&
+            object->fields[0].name == "id" &&
+            object->fields[0].type.name() == "int" &&
+            object->fields[1].name == "capacity",
         "Metadata must round-trip the concrete class and its inherited fields");
 }
 
@@ -219,7 +219,7 @@ void checkArrayRankLimit() {
     const auto program = compile(accepted, true);
     const auto payload = assembleMetadata(program, listing(program));
     const auto info = DebugInfo::decode(payload.bytes);
-    require(info.functions.front().locals.front().type.ranks ==
+    require(info.functions().front().locals.front().type.ranks ==
                 std::vector<std::uint32_t>{maxArrayRank},
             "Maximum array rank must round-trip through debug metadata");
 

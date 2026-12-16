@@ -7,13 +7,13 @@
 #include "frame_inspector.h"
 
 namespace fetor::inspect {
-class SourceDebugger : private FrameInspector {
+class SourceDebugger {
    public:
     SourceDebugger(Machine& machine, const DebugInfo& info,
                    std::filesystem::path root, std::size_t stepLimit)
-        : FrameInspector(machine, info),
-          machine_(machine),
+        : machine_(machine),
           info_(info),
+          frames_(machine, info),
           root_(std::move(root)),
           stepLimit_(stepLimit) {}
     bool execute(const std::vector<std::string>& words, std::ostream& output);
@@ -22,6 +22,7 @@ class SourceDebugger : private FrameInspector {
    private:
     Machine& machine_;
     const DebugInfo& info_;
+    FrameInspector frames_;
     std::filesystem::path root_;
     std::size_t stepLimit_;
     void start();

@@ -2,18 +2,17 @@
 
 #include <algorithm>
 #include <fstream>
-#include <limits>
 #include <map>
 #include <ostream>
 #include <set>
 
-#include "fetor/vm_layout.h"
+#include "console.h"
 
 namespace fetor::inspect {
 namespace {
-std::string normalized(std::string text) {
+std::filesystem::path normalized(std::string text) {
     std::replace(text.begin(), text.end(), '\\', '/');
-    return std::filesystem::u8path(text).lexically_normal().generic_u8string();
+    return std::filesystem::u8path(text).lexically_normal();
 }
 class TemporaryBreakpoints {
    public:
@@ -63,16 +62,6 @@ std::set<std::uint32_t> userAddresses(const std::vector<Breakpoint>& points) {
         if (point.enabled) result.insert(point.address);
     return result;
 }
-bool executable(const DebugInfo& info, const DebugFunction& function,
-                std::size_t expression) {
-    return std::any_of(info.instructions.begin(), info.instructions.end(),
-                       [&](const auto& instruction) {
-                           return function.entry <= instruction.begin &&
-                                  instruction.begin < function.end &&
-                                  instruction.expression &&
-                                  *instruction.expression == expression;
-                       });
-}
 }  // namespace
 
 void SourceDebugger::where(std::ostream& output, unsigned radius) {
@@ -80,7 +69,7 @@ void SourceDebugger::where(std::ostream& output, unsigned radius) {
         output << "Program finished.\n";
         return;
     }
-    const auto frame = current();
+    const auto frame = frames_.current();
     if (!frame.instruction || !frame.instruction->source.line) {
         output << "No source position at " << Machine::address(frame.pc)
                << ".\n";
@@ -89,7 +78,7 @@ void SourceDebugger::where(std::ostream& output, unsigned radius) {
     const auto& source = frame.instruction->source;
     output << source.file << ':' << source.line << " in "
            << (frame.function ? frame.function->name : "<startup>") << '\n';
-    auto path = std::filesystem::u8path(normalized(source.file));
+    auto path = normalized(source.file);
     if (path.is_relative()) path = root_ / path;
     std::ifstream input(path);
     if (!input) {
@@ -109,18 +98,16 @@ void SourceDebugger::where(std::ostream& output, unsigned radius) {
 std::pair<std::string, std::uint32_t> SourceDebugger::location(
     const std::string& value) {
     const auto colon = value.rfind(':');
-    const auto number = Machine::integer(
+    const auto number = parseConsoleNumber(
         colon == std::string::npos ? value : value.substr(colon + 1));
-    if (!number || number > std::numeric_limits<std::uint32_t>::max())
-        throw CommandError("Expected a source line number");
-    if (colon != std::string::npos)
-        return {value.substr(0, colon), static_cast<std::uint32_t>(number)};
-    const auto frame = current();
-    const auto file =
-        frame.function
-            ? frame.function->source.file
-            : (info_.functions.empty() ? "" : info_.functions[0].source.file);
-    return {file, static_cast<std::uint32_t>(number)};
+    if (!number) throw CommandError("Expected a source line number");
+    if (colon != std::string::npos) return {value.substr(0, colon), number};
+    const auto frame = frames_.current();
+    const auto file = frame.function ? frame.function->source.file
+                                     : (info_.functions().empty()
+                                            ? ""
+                                            : info_.functions()[0].source.file);
+    return {file, number};
 }
 
 std::vector<std::uint32_t> SourceDebugger::lineAddresses(
@@ -134,23 +121,19 @@ std::vector<std::uint32_t> SourceDebugger::lineAddresses(
 
 void SourceDebugger::start() {
     const auto main = std::find_if(
-        info_.functions.begin(), info_.functions.end(),
+        info_.functions().begin(), info_.functions().end(),
         [](const auto& function) { return function.name == "main"; });
-    if (main == info_.functions.end())
+    if (main == info_.functions().end())
         throw CommandError("No main function in debug information");
-    const auto frame = machine_.started() ? current() : Frame{};
+    const auto frame = machine_.started() ? frames_.current() : Frame{};
     const auto& target = frame.function ? *frame.function : *main;
-    auto address = target.entry;
-    for (std::size_t id = 0; id < target.expressions.size(); ++id)
-        if (executable(info_, target, id)) {
-            address = target.expressions[id].entry;
-            break;
-        }
+    const auto& entries = target.executableEntries();
+    const auto address = entries.empty() ? target.entry : entries.front();
     TemporaryBreakpoints temporary(machine_, machine_.breakpoints());
     temporary.add(address);
     if (machine_.started()) {
         machine_.step();
-        if (machine_.finished() || current().pc == address) return;
+        if (machine_.finished() || frames_.current().pc == address) return;
         machine_.resume();
     } else
         machine_.run();
@@ -161,7 +144,7 @@ void SourceDebugger::next() {
         start();
         return;
     }
-    const auto original = current();
+    const auto original = frames_.current();
     if (!original.function || !original.instruction ||
         !original.instruction->expression) {
         start();
@@ -172,21 +155,15 @@ void SourceDebugger::next() {
     const auto points = machine_.breakpoints();
     const auto existing = userAddresses(points);
     TemporaryBreakpoints temporary(machine_, points);
-    for (std::size_t group = 0; group < original.function->expressions.size();
-         ++group)
-        if (executable(info_, *original.function, group))
-            temporary.add(original.function->expressions[group].entry);
-    if (original.fp >= vm::frameHeaderSize) {
-        const auto header = machine_.memory(
-            "Data", original.fp - vm::frameHeaderSize, vm::frameHeaderSize);
-        const auto caller = static_cast<std::uint32_t>(Machine::bigEndian(
-            header, vm::frameReturnAddressOffset, vm::addressSize));
-        if (info_.functionAt(caller)) temporary.add(caller);
-    }
+    for (const auto group : original.function->executableEntries())
+        temporary.add(group);
+    if (const auto address = frames_.returnAddress(original);
+        address && info_.functionAt(*address))
+        temporary.add(*address);
     for (std::size_t step = 0; step < stepLimit_; ++step) {
         machine_.step();
         if (machine_.finished() || !machine_.trapped()) return;
-        auto frame = current();
+        auto frame = frames_.current();
         const auto completed = [&](const Frame& point) {
             return point.fp < original.fp ||
                    (point.fp == original.fp &&
@@ -197,7 +174,7 @@ void SourceDebugger::next() {
         if (completed(frame) || existing.count(frame.pc)) return;
         machine_.resume();
         if (machine_.finished() || !machine_.trapped()) return;
-        frame = current();
+        frame = frames_.current();
         if (completed(frame) || existing.count(frame.pc)) return;
     }
     throw CommandError("Source step limit reached; increase --step-limit");
@@ -229,7 +206,8 @@ bool SourceDebugger::execute(const std::vector<std::string>& words,
     } else if (command == "where") {
         if (words.size() > 2)
             throw CommandError("Usage: where [context-lines]");
-        const auto radius = words.size() == 2 ? Machine::integer(words[1]) : 2;
+        const auto radius =
+            words.size() == 2 ? parseConsoleNumber(words[1]) : 2;
         if (radius > 100)
             throw CommandError("Context must be between 0 and 100 lines");
         where(output, static_cast<unsigned>(radius));
@@ -269,7 +247,7 @@ bool SourceDebugger::execute(const std::vector<std::string>& words,
                   command == "print" ? words[1] : "");
     } else if (command == "bt") {
         count(1);
-        const auto stack = frames();
+        const auto stack = frames_.frames();
         std::size_t index = 0;
         for (auto frame = stack.rbegin(); frame != stack.rend(); ++frame) {
             output << '#' << index++ << ' ' << frame->function->name << '(';
