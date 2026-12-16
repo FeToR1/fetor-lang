@@ -8,6 +8,8 @@
 namespace fetor::detail {
 
 struct MemberBody {
+    // The source and body belong to the input AST. AnalysisResult owns the
+    // concrete signature and any synthesized base call.
     const std::string* source;
     const Function* signature;
     const Block* body;

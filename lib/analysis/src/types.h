@@ -62,6 +62,7 @@ struct FunctionTypes {
 
 struct CheckedFunction {
     std::string source;
+    // Borrowed from AnalysisResult and its member-function storage.
     const Function* function;
     const Block* body;
     const Expression* baseCall;

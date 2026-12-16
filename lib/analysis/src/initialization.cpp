@@ -47,9 +47,9 @@ class InitializationChecker {
         universe_ = parameters_;
         const auto reachable = reachableBlocks(graph_);
         for (const auto id : reachable) {
-            const auto& basicBlock = graph_.blocks[id];
+            const auto& basicBlock = graph_.blocks[index(id)];
             forEachTarget(basicBlock, [&](BlockId target, bool trueEdge) {
-                predecessors_[target].push_back({id, trueEdge});
+                predecessors_[index(target)].push_back({id, trueEdge});
             });
             std::visit([&](const auto& node) { collect(node); },
                        basicBlock.terminator);
@@ -60,8 +60,8 @@ class InitializationChecker {
             changed = false;
             for (const auto id : reachable) {
                 auto flow = transfer(id, input(id));
-                if (flow != outputs_[id]) {
-                    outputs_[id] = std::move(flow);
+                if (flow != outputs_[index(id)]) {
+                    outputs_[index(id)] = std::move(flow);
                     changed = true;
                 }
             }
@@ -70,7 +70,7 @@ class InitializationChecker {
         reporting_ = true;
         for (const auto id : reachable) transfer(id, input(id));
         std::vector<State> result(graph_.blocks.size());
-        for (const auto id : reachable) result[id] = input(id);
+        for (const auto id : reachable) result[index(id)] = input(id);
         return result;
     }
 
@@ -110,8 +110,8 @@ class InitializationChecker {
     State input(BlockId id) const {
         if (id == graph_.entry) return parameters_;
         auto result = universe_;
-        for (const auto& predecessor : predecessors_[id]) {
-            const auto& flow = outputs_[predecessor.block];
+        for (const auto& predecessor : predecessors_[index(id)]) {
+            const auto& flow = outputs_[index(predecessor.block)];
             result = intersect(
                 result, predecessor.trueEdge ? flow.whenTrue : flow.whenFalse);
         }
@@ -120,7 +120,7 @@ class InitializationChecker {
     Flow transfer(BlockId id, State state) {
         return std::visit(
             [&](const auto& node) { return transfer(node, std::move(state)); },
-            graph_.blocks[id].terminator);
+            graph_.blocks[index(id)].terminator);
     }
     Flow transfer(const Execute& execution, State state) {
         return std::visit(

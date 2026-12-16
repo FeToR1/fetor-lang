@@ -160,6 +160,16 @@ void checkInvariants() {
                 invalid.errors.back().message == "Missing child in AST",
             "Analysis must diagnose missing AST operands and statements");
 
+    vm::Program invalidIR;
+    invalidIR.code.push_back({"entry", {{vm::Jump{{"missing"}}, {}, {}, {}}}});
+    std::ostringstream listing;
+    try {
+        vm::writeAssembly(invalidIR, listing);
+        require(false, "Assembly must reject an unresolved jump");
+    } catch (const std::logic_error&) {
+        require(listing.str().empty(),
+                "Invalid IR must leave the output empty");
+    }
 }
 
 void checkGenericDefaults() {

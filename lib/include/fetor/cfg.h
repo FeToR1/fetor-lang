@@ -14,8 +14,6 @@
 
 namespace fetor {
 
-using BlockId = std::size_t;  // Index in FunctionCFG::blocks.
-
 struct Exit {};
 
 struct Jump {
@@ -56,11 +54,11 @@ struct BasicBlock {
 
 struct FunctionCFG {
     std::string sourceName;
-    const Function* function = nullptr;  // Name and signature from the AST.
+    const Function* function = nullptr;  // Borrowed from AnalysisResult.
     std::vector<LocalId>
         parameterIds;  // Explicit bindings, in signature order.
     std::vector<BasicBlock> blocks;
-    BlockId entry = 0;
+    BlockId entry{};
 };
 
 struct CallGraph {

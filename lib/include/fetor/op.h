@@ -49,14 +49,35 @@ struct AssignOp {
 };
 
 struct CallOp {
+    struct Direct {};
+    class Virtual {
+       public:
+        Virtual(std::size_t slot, OpPtr receiver);
+        std::size_t slot() const { return slot_; }
+        const Op& receiver() const { return *receiver_; }
+
+       private:
+        std::size_t slot_;
+        OpPtr receiver_;
+    };
+    struct GenericExternal {
+        Type typeArgument;
+    };
+
     std::string function;
-    std::vector<OpPtr> arguments;  // Receiver first for methods and base calls.
-    std::optional<std::size_t> virtualSlot;
-    std::optional<Type> typeArgument;
+    std::vector<OpPtr> arguments;  // A direct base call includes self first.
+    std::variant<Direct, Virtual, GenericExternal> dispatch;
 };
 struct ObjectOp {
-    CallOp constructor;  // Allocation supplies self.
+    std::string constructor;
+    std::vector<OpPtr> arguments;  // Allocation supplies self.
 };
+
+inline CallOp::Virtual::Virtual(std::size_t slot, OpPtr receiver)
+    : slot_(slot), receiver_(std::move(receiver)) {
+    if (!receiver_)
+        throw std::invalid_argument("Virtual call needs a receiver");
+}
 
 struct Op {
     using Data =
@@ -72,30 +93,30 @@ struct Op {
 };
 
 template <typename Action>
-void forEachOperand(const IndexOp& index, Action action) {
+void forEachOperand(const IndexOp& index, Action&& action) {
     action(*index.base);
     for (const auto& operand : index.indices) action(*operand);
 }
 
 template <typename Action>
-void forEachOperand(const FieldOp& field, Action action) {
+void forEachOperand(const FieldOp& field, Action&& action) {
     action(*field.object);
 }
 
 template <typename Action>
-void forEachOperand(const LocalBinding&, Action) {}
+void forEachOperand(const LocalBinding&, Action&&) {}
 template <typename Action>
-void forEachOperand(const LiteralOp&, Action) {}
+void forEachOperand(const LiteralOp&, Action&&) {}
 template <typename Action>
-void forEachOperand(const ConvertOp& conversion, Action action) {
+void forEachOperand(const ConvertOp& conversion, Action&& action) {
     action(*conversion.value);
 }
 template <typename Action>
-void forEachOperand(const ArrayOp& array, Action action) {
+void forEachOperand(const ArrayOp& array, Action&& action) {
     for (const auto& dimension : array.dimensions) action(*dimension);
 }
 template <typename Action>
-void forEachOperand(const AssignOp& assignment, Action action) {
+void forEachOperand(const AssignOp& assignment, Action&& action) {
     if (const auto* index = std::get_if<IndexOp>(&assignment.target))
         forEachOperand(*index, action);
     if (const auto* field = std::get_if<FieldOp>(&assignment.target))
@@ -103,16 +124,18 @@ void forEachOperand(const AssignOp& assignment, Action action) {
     action(*assignment.value);
 }
 template <typename Action>
-void forEachOperand(const CallOp& call, Action action) {
+void forEachOperand(const CallOp& call, Action&& action) {
+    if (const auto* target = std::get_if<CallOp::Virtual>(&call.dispatch))
+        action(target->receiver());
     for (const auto& argument : call.arguments) action(*argument);
 }
 template <typename Action>
-void forEachOperand(const ObjectOp& object, Action action) {
-    forEachOperand(object.constructor, action);
+void forEachOperand(const ObjectOp& object, Action&& action) {
+    for (const auto& argument : object.arguments) action(*argument);
 }
 // Structural order; assignment evaluation handles its right-hand side first.
 template <typename Action>
-void forEachOperand(const Op& operation, Action action) {
+void forEachOperand(const Op& operation, Action&& action) {
     std::visit([&](const auto& node) { forEachOperand(node, action); },
                operation.data);
 }

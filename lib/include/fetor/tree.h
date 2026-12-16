@@ -10,13 +10,12 @@
 #include <variant>
 #include <vector>
 
+#include "fetor/id.h"
 #include "fetor/location.h"
 #include "fetor/operator.h"
 #include "fetor/type.h"
 
 namespace fetor {
-
-using LocalId = std::size_t;  // Opaque variable identity within a function.
 
 struct Program;
 struct Function;

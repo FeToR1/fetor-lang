@@ -4,11 +4,6 @@
 
 namespace fetor::vm {
 
-FrameSlot parameterSlot(std::size_t index, std::size_t count) {
-    return {-static_cast<std::int32_t>(frameHeaderSize +
-                                       wordSize * (count - index))};
-}
-
 std::size_t constantSize(const ConstantValue& value) {
     return std::visit(Overloaded{
                           [](std::uint64_t) { return std::size_t{wordSize}; },

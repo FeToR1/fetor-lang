@@ -8,6 +8,7 @@
 #include <variant>
 #include <vector>
 
+#include "fetor/id.h"
 #include "fetor/location.h"
 #include "fetor/type.h"
 #include "fetor/vm_layout.h"
@@ -153,16 +154,12 @@ using InstructionData =
                  CheckShift32, AllocateArray, ArrayAddress, AllocateObject,
                  FieldAddress, VirtualCall, Halt>;
 
-using ExpressionId =
-    std::size_t;  // Index in the containing function's expressions.
-
 // Exact source location and optional source-level step group.
 struct Instruction {
     InstructionData data;
     SourceOrigin origin;
     std::optional<ExpressionId> expression;
-    std::vector<std::size_t> initialized;  // Definitely initialized LocalIds
-                                           // before this instruction.
+    std::vector<LocalId> initialized;  // Before this instruction.
 };
 
 // An ordered, labeled fragment, not necessarily a basic block. Fallthrough
@@ -183,7 +180,7 @@ struct ReservedData {
     SourceOrigin origin;
 };
 struct VariableDebugInfo {
-    std::size_t id;  // Opaque LocalId from analysis, unique within a function.
+    LocalId id;  // Unique within a function.
     std::string name;
     Type type;
     FrameSlot slot;
@@ -194,7 +191,7 @@ struct VariableDebugInfo {
 struct ExpressionDebugInfo {
     SourceOrigin origin;
     CodeLabel entry;  // Can label an empty fragment if no code survives.
-    std::vector<std::size_t>
+    std::vector<LocalId>
         visible;  // Nearest lexical bindings, including parameters.
 };
 struct FunctionDebugInfo {
@@ -240,7 +237,10 @@ struct Program {
     std::vector<AssemblyLibrary> libraries;
 };
 
-FrameSlot parameterSlot(std::size_t index, std::size_t count);
+constexpr FrameSlot parameterSlot(std::size_t index, std::size_t count) {
+    return {-static_cast<std::int32_t>(frameHeaderSize +
+                                       wordSize * (count - index))};
+}
 std::size_t constantSize(const ConstantValue& value);
 std::uint32_t instructionSize(const InstructionData& instruction);
 std::uint32_t instructionSize(const Instruction& instruction);

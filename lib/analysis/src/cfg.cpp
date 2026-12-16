@@ -5,6 +5,7 @@
 
 #include "ast_validation.h"
 #include "cfg_traversal.h"
+#include "fetor/utils/scope_exit.h"
 #include "initialization.h"
 #include "ops.h"
 
@@ -16,18 +17,20 @@ namespace {
 void compact(FunctionCFG& graph) {
     auto order = detail::reachableBlocks(graph);
     std::stable_partition(order.begin(), order.end(), [&](BlockId id) {
-        return !std::holds_alternative<Exit>(graph.blocks[id].terminator);
+        return !std::holds_alternative<Exit>(
+            graph.blocks[index(id)].terminator);
     });
     std::vector<BlockId> ids(graph.blocks.size());
-    for (std::size_t i = 0; i < order.size(); ++i) ids[order[i]] = i;
+    for (std::size_t i = 0; i < order.size(); ++i)
+        ids[index(order[i])] = BlockId{i};
     std::vector<BasicBlock> blocks;
     for (const auto id : order) {
-        auto block = std::move(graph.blocks[id]);
+        auto block = std::move(graph.blocks[index(id)]);
         detail::forEachTarget(
-            block, [&](BlockId& target, bool) { target = ids[target]; });
+            block, [&](BlockId& target, bool) { target = ids[index(target)]; });
         blocks.push_back(std::move(block));
     }
-    graph.entry = ids[graph.entry];
+    graph.entry = ids[index(graph.entry)];
     graph.blocks = std::move(blocks);
 }
 
@@ -49,7 +52,9 @@ class CFGBuilder : public Visitor {
         next_ = build(body, addBlock(Exit{}));
         if (baseCall) visit(*baseCall);
         graph_.entry = next_;
+        detail::validateCFG(graph_);
         compact(graph_);
+        detail::validateCFG(graph_);
         return std::move(graph_);
     }
 
@@ -93,11 +98,11 @@ class CFGBuilder : public Visitor {
         const auto conditionBlock =
             addBlock(Exit{}, &loop);  // Filled after the body.
         breakTargets_.push_back(afterBlock);
+        const ScopeExit restoreBreakTarget([&] { breakTargets_.pop_back(); });
         const auto bodyBlock = build(loop.body, conditionBlock);
-        breakTargets_.pop_back();
 
         const bool until = loop.kind == LoopKind::DoUntil;
-        graph_.blocks[conditionBlock].terminator =
+        graph_.blocks[index(conditionBlock)].terminator =
             Branch{ops_.build(*loop.condition), until ? afterBlock : bodyBlock,
                    until ? bodyBlock : afterBlock};
         next_ = loop.kind == LoopKind::While ? conditionBlock : bodyBlock;
@@ -122,16 +127,16 @@ class CFGBuilder : public Visitor {
     const detail::DeclarationBindings& declarations_;
     const std::unordered_map<const Declaration*, Type>& localTypes_;
     const detail::VisibleBindings& visible_;
-    BlockId next_ = 0;  // Entry of the continuation already built.
+    BlockId next_{};  // Entry of the continuation already built.
     std::vector<BlockId> breakTargets_;
 
     template <typename Terminator>
     BlockId addBlock(Terminator terminator, const Node* source = nullptr) {
-        BasicBlock block{std::move(terminator)};
+        BasicBlock block{std::move(terminator), {}, {}};
         const auto found = visible_.find(source);
         if (found != visible_.end()) block.visible = found->second;
         graph_.blocks.push_back(std::move(block));
-        return graph_.blocks.size() - 1;
+        return BlockId{graph_.blocks.size() - 1};
     }
 
     BlockId build(const Block& body, BlockId next) {
@@ -186,7 +191,7 @@ AnalysisResult analyze(std::vector<SourceFile> files) {
         }
         const auto initialized =
             detail::checkInitialization(graph, result.errors);
-        for (BlockId id = 0; id < graph.blocks.size(); ++id)
+        for (std::size_t id = 0; id < graph.blocks.size(); ++id)
             graph.blocks[id].initialized = initialized[id];
         if (result.errors.size() == errorsBefore)
             result.functions.push_back(std::move(graph));

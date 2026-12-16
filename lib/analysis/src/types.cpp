@@ -134,7 +134,7 @@ class TypeChecker : public Visitor {
         scopeNames_.emplace_back();
         std::vector<LocalId> parameters;
         for (const auto& parameter : function_.parameters) {
-            const auto id = nextLocalId_++;
+            const auto id = LocalId{nextLocalId_++};
             declareLocal(parameter.name,
                          Value{parameter.type,
                                Value::Variable{id, !parameter.isReceiver}});
@@ -193,7 +193,7 @@ class TypeChecker : public Visitor {
         checked_.localTypes.emplace(&declaration, type);
         auto& bindings = declarations_[&declaration];
         for (const auto& name : declaration.names) {
-            const auto id = nextLocalId_++;
+            const auto id = LocalId{nextLocalId_++};
             if (declareLocal(name, Value{type, Value::Variable{id}}))
                 bindings.push_back(id);
             else
@@ -223,7 +223,7 @@ class TypeChecker : public Visitor {
     };
     std::unordered_map<std::string, std::vector<Binding>> locals_;
     std::vector<std::vector<std::string>> scopeNames_;
-    LocalId nextLocalId_ = 0;
+    std::size_t nextLocalId_ = 0;
     std::optional<LocalId> receiverId_;
     std::unordered_map<const Expression*, std::string> contextual_;
 

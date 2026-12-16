@@ -4,6 +4,10 @@
 #include <type_traits>
 
 namespace fetor::backend {
+std::string stringDataLabel(const std::string& constantName) {
+    return constantName + "_bytes";
+}
+
 vm::ConstantValue literalValue(const LiteralOp& literal) {
     return std::visit(
         [](const auto& value) -> vm::ConstantValue {

@@ -140,13 +140,20 @@ void checkMetadata(bool optimized) {
             const auto end = pc + instructionSize(instruction);
             require(
                 decoded && decoded->begin == pc && decoded->end == end &&
-                    decoded->expression == instruction.expression &&
+                    decoded->expression.has_value() ==
+                        instruction.expression.has_value() &&
+                    (!instruction.expression ||
+                     *decoded->expression ==
+                         static_cast<std::size_t>(*instruction.expression)) &&
                     decoded->source.line == instruction.origin.location.line &&
                     decoded->initialized.size() ==
                         instruction.initialized.size() &&
                     std::equal(decoded->initialized.begin(),
                                decoded->initialized.end(),
-                               instruction.initialized.begin()),
+                               instruction.initialized.begin(),
+                               [](std::uint32_t wire, fetor::LocalId id) {
+                                   return wire == static_cast<std::size_t>(id);
+                               }),
                 "Instruction record must preserve PC, source and "
                 "initialization");
             pc = end;

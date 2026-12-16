@@ -7,6 +7,7 @@ namespace fetor::backend {
 
 // Adapts checked language values and operators to the current VM.
 vm::ConstantValue literalValue(const LiteralOp& literal);
+std::string stringDataLabel(const std::string& constantName);
 vm::IntegerFormat integerFormat(const Type& type);
 std::uint64_t typeDescriptor(const Type& type);
 vm::Comparison comparison(BinaryOperator operation, const Type& type);

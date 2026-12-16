@@ -77,9 +77,8 @@ struct LowerExpression {
         return result;
     }
 
-    CallOp call(const Function& function, std::vector<OpPtr> args,
-                std::size_t omitted,
-                std::optional<std::size_t> slot = {}) const {
+    void appendDefaults(const Function& function, std::vector<OpPtr>& args,
+                        std::size_t omitted = 0) const {
         for (auto i = args.size() + omitted; i < function.parameters.size();
              ++i) {
             const auto& parameter = function.parameters[i];
@@ -90,7 +89,6 @@ struct LowerExpression {
                             LiteralOp{literal.spelling, literal.value}),
                         parameter.type));
         }
-        return {function.name, std::move(args), slot, {}};
     }
 
     Op::Data operator()(const ApplyExpr& apply) const {
@@ -100,12 +98,17 @@ struct LowerExpression {
         const auto& method = std::get<ExpressionInfo::Call>(info.category);
         if (method.slot) {
             const auto& member = std::get<MemberExpr>(apply.base->data);
-            args.insert(args.begin(), ops.build(*member.object));
+            appendDefaults(*method.signature, args, 1);
+            return CallOp{
+                method.signature->name, std::move(args),
+                CallOp::Virtual{*method.slot, ops.build(*member.object)}};
         }
-        auto operation =
-            call(*method.signature, std::move(args), 0, method.slot);
-        operation.typeArgument = method.typeArgument;
-        return operation;
+        appendDefaults(*method.signature, args);
+        if (method.typeArgument)
+            return CallOp{method.signature->name, std::move(args),
+                          CallOp::GenericExternal{*method.typeArgument}};
+        return CallOp{method.signature->name, std::move(args),
+                      CallOp::Direct{}};
     }
     Op::Data operator()(const MemberExpr& member) const {
         return FieldOp{ops.build(*member.object),
@@ -120,7 +123,8 @@ struct LowerExpression {
         const auto& constructor =
             *std::get<ExpressionInfo::ObjectCreation>(info.category)
                  .constructor;
-        return ObjectOp{call(constructor, std::move(args), 1)};
+        appendDefaults(constructor, args, 1);
+        return ObjectOp{constructor.name, std::move(args)};
     }
     Op::Data operator()(const BaseExpr& base) const {
         const auto& target = std::get<ExpressionInfo::BaseCall>(info.category);
@@ -131,7 +135,8 @@ struct LowerExpression {
                         location, function.parameters.front().type,
                         LocalBinding{target.receiver,
                                      function.parameters.front().name}));
-        return call(function, std::move(args), 0);
+        appendDefaults(function, args);
+        return CallOp{function.name, std::move(args), CallOp::Direct{}};
     }
 };
 

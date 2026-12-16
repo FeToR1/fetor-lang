@@ -53,15 +53,15 @@ class Writer {
         for (const auto rank : value.arrayRanks()) word(rank);
     }
     void variable(const VariableDebugInfo& value) {
-        word(value.id);
+        word(static_cast<std::size_t>(value.id));
         text(value.name);
         type(value.type);
         word(static_cast<std::uint32_t>(value.slot.offset));
         origin(value.origin);
     }
-    void ids(const std::vector<std::size_t>& values) {
+    void ids(const std::vector<LocalId>& values) {
         word(values.size());
-        for (const auto value : values) word(value);
+        for (const auto value : values) word(static_cast<std::size_t>(value));
     }
     void function(const FunctionDebugInfo& value, const CodeFragment& tail) {
         text(value.name);
@@ -109,8 +109,9 @@ void writeDebugSection(const Program& program, std::ostream& output) {
             writer.address(fragment.name, offset);
             offset += instructionSize(instruction);
             writer.address(fragment.name, offset);
-            writer.word(instruction.expression ? *instruction.expression
-                                               : absent);
+            writer.word(instruction.expression
+                            ? static_cast<std::size_t>(*instruction.expression)
+                            : absent);
             writer.origin(instruction.origin);
             writer.ids(instruction.initialized);
         }

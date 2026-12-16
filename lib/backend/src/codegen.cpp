@@ -6,6 +6,7 @@
 #include <optional>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 #include "fetor/utils/overloaded.h"
@@ -36,7 +37,11 @@ std::optional<SourceLocation> expressionLocation(const BasicBlock& block) {
 class Lowerer {
    public:
     Lowerer(const AnalysisResult& analysis, const FunctionCFG& main)
-        : analysis_(analysis), graph_(&main), functions_{&main} {
+        : graph_(&main), functions_{&main}, scheduled_{&main} {
+        for (const auto& function : analysis.functions)
+            definitions_.emplace(function.function->name, &function);
+        for (const auto& layout : analysis.classes)
+            layouts_.emplace(layout.type, &layout);
         const auto addImport = [&](const Function& function,
                                    const std::string& source) {
             if (function.external)
@@ -66,13 +71,16 @@ class Lowerer {
             graph_ = functions_[i];
             buildFunction();
         }
-        program_.data.push_back({"memory", vm::bankSize});
+        program_.data.push_back(
+            {"memory",
+             vm::bankSize,
+             {functions_.front()->sourceName, function.location}});
         for (const auto& fragment : program_.code)
             checkImportCollision(fragment.name);
         for (const auto& constant : program_.constants) {
             checkImportCollision(constant.name);
             if (std::holds_alternative<std::string>(constant.value))
-                checkImportCollision(constant.name + "_bytes");
+                checkImportCollision(backend::stringDataLabel(constant.name));
         }
         for (const auto& data : program_.data) checkImportCollision(data.name);
         for (const auto& table : program_.methodTables)
@@ -90,7 +98,11 @@ class Lowerer {
             function.returnType,
             entryLabel(function.name),
             {},
-            {graph_->sourceName, function.location}};
+            {graph_->sourceName, function.location},
+            0,
+            {},
+            {},
+            {}};
         locals_.clear();
         frameBytes_ = 0;
         nextLabel_ = 0;
@@ -123,17 +135,17 @@ class Lowerer {
         emit(vm::Enter{0},
              function.location);  // Patched after temporaries are known.
         jump(graph_->entry);
-        for (BlockId id = 0; id < graph_->blocks.size(); ++id) {
-            begin(label(id));
+        for (std::size_t id = 0; id < graph_->blocks.size(); ++id) {
+            begin(label(BlockId{id}));
             initialized_ = graph_->blocks[id].initialized;
             initialized_.insert(graph_->parameterIds.begin(),
                                 graph_->parameterIds.end());
             const auto location = expressionLocation(graph_->blocks[id]);
             if (location) {
-                currentExpression_ = debug.expressions.size();
+                currentExpression_ = ExpressionId{debug.expressions.size()};
                 currentExpressionOrigin_ = *location;
                 debug.expressions.push_back({{graph_->sourceName, *location},
-                                             label(id),
+                                             label(BlockId{id}),
                                              graph_->blocks[id].visible});
             }
             std::visit([&](const auto& node) { lower(node); },
@@ -147,10 +159,13 @@ class Lowerer {
         program_.debug.functions.push_back(std::move(debug));
     }
 
-    const AnalysisResult& analysis_;
     const FunctionCFG* graph_;
     std::vector<const FunctionCFG*>
         functions_;  // Reachable definitions, also the worklist.
+    // Both indexes borrow elements of the immutable analysis.
+    std::unordered_set<const FunctionCFG*> scheduled_;
+    std::unordered_map<std::string, const FunctionCFG*> definitions_;
+    std::map<Type, const ClassLayout*> layouts_;
     struct Import {
         ExternalFunction function;
         SourceOrigin origin;
@@ -173,7 +188,7 @@ class Lowerer {
     std::unordered_map<LocalId, vm::FrameSlot> locals_;
     std::uint32_t frameBytes_ = 0;
     std::size_t nextLabel_ = 0;
-    std::optional<vm::ExpressionId> currentExpression_;
+    std::optional<ExpressionId> currentExpression_;
     SourceLocation currentExpressionOrigin_;
     std::set<LocalId> initialized_;
 
@@ -181,7 +196,7 @@ class Lowerer {
         return {name + "_entry"};
     }
     vm::CodeLabel label(BlockId id) const {
-        return {graph_->function->name + "_b" + std::to_string(id)};
+        return {graph_->function->name + "_b" + std::to_string(index(id))};
     }
     vm::CodeLabel freshLabel() {
         return {graph_->function->name + "_logic" +
@@ -363,16 +378,11 @@ class Lowerer {
         return value;
     }
     vm::CodeLabel link(const std::string& name, SourceLocation location) {
-        const auto definition =
-            std::find_if(analysis_.functions.begin(), analysis_.functions.end(),
-                         [&](const FunctionCFG& candidate) {
-                             return candidate.function->name == name;
-                         });
+        const auto definition = definitions_.find(name);
         auto target = entryLabel(name);
-        if (definition != analysis_.functions.end()) {
-            if (std::find(functions_.begin(), functions_.end(), &*definition) ==
-                functions_.end())
-                functions_.push_back(&*definition);
+        if (definition != definitions_.end()) {
+            if (scheduled_.insert(definition->second).second)
+                functions_.push_back(definition->second);
         } else {
             const auto imported = imports_.find(name);
             if (imported == imports_.end())
@@ -394,34 +404,48 @@ class Lowerer {
         return slot;
     }
 
-    void invoke(const CallOp& call, SourceLocation location,
-                std::optional<vm::FrameSlot> receiver = {}) {
-        const std::size_t first = call.virtualSlot ? 1 : 0;
-        if (call.virtualSlot)
-            receiver = objectSlot(lower(*call.arguments.front()), location);
-        const auto count = call.arguments.size() - first +
-                           receiver.has_value() + call.typeArgument.has_value();
+    void checkArgumentCount(std::size_t count, SourceLocation location) const {
         if (count > (vm::bankSize - vm::frameHeaderSize) / vm::wordSize)
             fail(location, "Call arguments exceed the Data bank");
-        if (receiver) emit(vm::Push64{*receiver}, location);
-        for (std::size_t i = first; i < call.arguments.size(); ++i) {
-            const auto& argument = *call.arguments[i];
-            emit(vm::Push64{lower(argument)}, argument.location);
-        }
-        if (call.typeArgument)
-            emit(vm::Push64{constant(
-                     backend::typeDescriptor(*call.typeArgument), location)},
-                 location);
-        if (call.virtualSlot) {
-            emit(vm::VirtualCall{*receiver,
-                                 static_cast<std::uint32_t>(*call.virtualSlot)},
-                 location);
-        } else {
-            emit(vm::Call{link(call.function, location)}, location);
-        }
+    }
+
+    void pushArguments(const std::vector<OpPtr>& arguments) {
+        for (const auto& argument : arguments)
+            emit(vm::Push64{lower(*argument)}, argument->location);
+    }
+
+    void dropArguments(std::size_t count, SourceLocation location) {
         if (count)
             emit(vm::Drop{static_cast<std::uint32_t>(count * vm::wordSize)},
                  location);
+    }
+
+    void invoke(const CallOp& call, SourceLocation location) {
+        const auto* method = std::get_if<CallOp::Virtual>(&call.dispatch);
+        const auto* external =
+            std::get_if<CallOp::GenericExternal>(&call.dispatch);
+        const auto count = call.arguments.size() + (method || external);
+        checkArgumentCount(count, location);
+        std::optional<vm::FrameSlot> receiver;
+        if (method) {
+            receiver = objectSlot(lower(method->receiver()), location);
+            emit(vm::Push64{*receiver}, location);
+        }
+        pushArguments(call.arguments);
+        if (external) {
+            requireValue(external->typeArgument, location);
+            emit(
+                vm::Push64{constant(
+                    backend::typeDescriptor(external->typeArgument), location)},
+                location);
+        }
+        if (method)
+            emit(vm::VirtualCall{*receiver,
+                                 static_cast<std::uint32_t>(method->slot())},
+                 location);
+        else
+            emit(vm::Call{link(call.function, location)}, location);
+        dropArguments(count, location);
     }
 
     vm::Operand lower(const CallOp& call, const Op& operation) {
@@ -434,19 +458,19 @@ class Lowerer {
         const auto [entry, added] =
             methodTables_.try_emplace(type, program_.methodTables.size());
         if (added) {
-            const auto layout =
-                std::find_if(analysis_.classes.begin(), analysis_.classes.end(),
-                             [&](const ClassLayout& candidate) {
-                                 return candidate.type == type;
-                             });
-            if (layout == analysis_.classes.end())
+            const auto layout = layouts_.find(type);
+            if (layout == layouts_.end())
                 fail(location, "Missing class layout for " + type.toString());
             vm::MethodTable table{"__class_" + std::to_string(entry->second),
                                   type,
-                                  {graph_->sourceName, location}};
-            for (const auto& field : layout->fields)
+                                  {graph_->sourceName, location},
+                                  {},
+                                  {}};
+            for (const auto& field : layout->second->fields) {
+                requireValue(field.type, location);
                 table.fields.push_back({field.name, field.type});
-            for (const auto* method : layout->methods)
+            }
+            for (const auto* method : layout->second->methods)
                 table.methods.push_back(link(method->name, location));
             program_.methodTables.push_back(std::move(table));
         }
@@ -464,7 +488,12 @@ class Lowerer {
                                 static_cast<std::uint32_t>(table.fields.size()),
                                 table.label},
              location);
-        invoke(object.constructor, location, self);
+        const auto count = object.arguments.size() + 1;
+        checkArgumentCount(count, location);
+        emit(vm::Push64{self}, location);
+        pushArguments(object.arguments);
+        emit(vm::Call{link(object.constructor, location)}, location);
+        dropArguments(count, location);
         return self;
     }
 

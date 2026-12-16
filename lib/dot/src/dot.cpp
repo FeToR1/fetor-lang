@@ -77,8 +77,9 @@ std::string label(const ApplyExpr& call) {
                              : "callOrIndexer";
 }
 std::string label(const CallOp& call) {
-    return call.typeArgument ? "call{" + call.typeArgument->toString() + '}'
-                             : "call";
+    const auto* external = std::get_if<CallOp::GenericExternal>(&call.dispatch);
+    return external ? "call{" + external->typeArgument.toString() + '}'
+                    : "call";
 }
 std::string label(const NewExpr& creation) {
     return creation.type ? "new " + creation.type->toString() : "new";
@@ -259,8 +260,8 @@ class DotWriter : public Visitor {
     void children(std::size_t id, const FieldOp& field, const Type&) {
         operand(id, *field.object, "receiver");
     }
-    void children(std::size_t id, const ObjectOp& object, const Type& type) {
-        children(id, object.constructor, type);
+    void children(std::size_t id, const ObjectOp& object, const Type&) {
+        callChildren(id, object.constructor, object.arguments);
     }
     void children(std::size_t id, const AssignOp& assignment,
                   const Type& type) {
@@ -271,9 +272,19 @@ class DotWriter : public Visitor {
         operand(id, *assignment.value, "operand 2");
     }
     void children(std::size_t id, const CallOp& call, const Type&) {
-        edge(id, node("name: " + call.function), "callee");
-        for (std::size_t i = 0; i < call.arguments.size(); ++i)
-            operand(id, *call.arguments[i], "arg " + std::to_string(i + 1));
+        callChildren(id, call.function, call.arguments,
+                     std::get_if<CallOp::Virtual>(&call.dispatch));
+    }
+    void callChildren(std::size_t id, const std::string& name,
+                      const std::vector<OpPtr>& arguments,
+                      const CallOp::Virtual* target = nullptr) {
+        edge(id, node("name: " + name), "callee");
+        std::size_t argument = 0;
+        if (target)
+            operand(id, target->receiver(),
+                    "arg " + std::to_string(++argument));
+        for (const auto& value : arguments)
+            operand(id, *value, "arg " + std::to_string(++argument));
     }
 };
 
@@ -288,9 +299,9 @@ void writeDot(const Node& tree, std::ostream& output) {
 
 void writeDot(const FunctionCFG& graph, std::ostream& output) {
     auto targetName = [&](BlockId id) {
-        return std::holds_alternative<Exit>(graph.blocks[id].terminator)
+        return std::holds_alternative<Exit>(graph.blocks[index(id)].terminator)
                    ? std::string("exit")
-                   : "b" + std::to_string(id);
+                   : "b" + std::to_string(index(id));
     };
     output << "digraph FETOR_CFG {\n"
            << "  graph [label=\""
@@ -300,7 +311,7 @@ void writeDot(const FunctionCFG& graph, std::ostream& output) {
            << "  exit [shape=doublecircle, label=\"exit\"];\n"
            << "  entry -> " << targetName(graph.entry) << " [penwidth=2];\n";
     DotWriter writer(output);
-    for (BlockId id = 0; id < graph.blocks.size(); ++id) {
+    for (std::size_t id = 0; id < graph.blocks.size(); ++id) {
         const auto& block = graph.blocks[id];
         if (std::holds_alternative<Exit>(block.terminator)) continue;
         output << "  subgraph cluster_b" << id << " {\n"

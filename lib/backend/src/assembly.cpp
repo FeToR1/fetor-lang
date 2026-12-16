@@ -2,10 +2,13 @@
 #include <ostream>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "debug.h"
 #include "fetor/ir.h"
 #include "fetor/utils/overloaded.h"
+#include "target.h"
 
 namespace fetor::vm {
 namespace {
@@ -209,9 +212,69 @@ struct AssemblyWriter {
     void operator()(const Halt&) const { output << "hlt"; }
 };
 
+void validateAssembly(const Program& program) {
+    std::unordered_set<std::string> symbols;
+    const auto declare = [&](const std::string& name) {
+        if (name.empty() || !symbols.insert(name).second)
+            throw std::logic_error("Duplicate or empty IR label: " + name);
+    };
+    std::unordered_map<std::string, std::size_t> codeLabels;
+    for (std::size_t i = 0; i < program.code.size(); ++i) {
+        const auto& fragment = program.code[i];
+        declare(fragment.name);
+        codeLabels.emplace(fragment.name, i);
+    }
+    for (const auto& constant : program.constants) {
+        declare(constant.name);
+        if (std::holds_alternative<std::string>(constant.value))
+            declare(backend::stringDataLabel(constant.name));
+    }
+    for (const auto& table : program.methodTables) declare(table.label);
+    for (const auto& data : program.data) declare(data.name);
+
+    std::vector<const FunctionDebugInfo*> owners(program.code.size());
+    std::size_t firstFree = 0;
+    for (const auto& function : program.debug.functions) {
+        const auto entry = codeLabels.find(function.entry.name);
+        if (entry == codeLabels.end() || entry->second < firstFree ||
+            function.lastFragment < entry->second ||
+            function.lastFragment >= program.code.size())
+            throw std::logic_error("Invalid range in IR function metadata");
+        firstFree = function.lastFragment + 1;
+        for (auto i = entry->second; i < firstFree; ++i) owners[i] = &function;
+        for (const auto& expression : function.expressions) {
+            const auto group = codeLabels.find(expression.entry.name);
+            if (group == codeLabels.end() || group->second < entry->second ||
+                group->second >= firstFree)
+                throw std::logic_error("IR expression outside its function");
+        }
+    }
+
+    for (std::size_t i = 0; i < program.code.size(); ++i) {
+        for (const auto& instruction : program.code[i].instructions) {
+            const auto checkJump = [&](const CodeLabel& target) {
+                if (!codeLabels.count(target.name))
+                    throw std::logic_error("Unknown IR jump label: " +
+                                           target.name);
+            };
+            if (const auto* jump = std::get_if<Jump>(&instruction.data))
+                checkJump(jump->target);
+            if (const auto* jump =
+                    std::get_if<JumpIfNonzero>(&instruction.data))
+                checkJump(jump->target);
+            if (instruction.expression &&
+                (!owners[i] ||
+                 static_cast<std::size_t>(*instruction.expression) >=
+                     owners[i]->expressions.size()))
+                throw std::logic_error("Unknown IR expression ID");
+        }
+    }
+}
+
 }  // namespace
 
 void writeAssembly(const Program& program, std::ostream& destination) {
+    validateAssembly(program);
     std::ostringstream output;
     output << "[section name=program, bank=Code, start=0]\n";
     for (const auto& fragment : program.code) {
@@ -231,10 +294,11 @@ void writeAssembly(const Program& program, std::ostream& destination) {
                                       << word << std::dec << '\n';
                            },
                            [&](const std::string& bytes) {
+                               const auto data =
+                                   backend::stringDataLabel(constant.name);
                                output << constant.name << ": dd "
-                                      << constant.name << "_bytes, "
-                                      << bytes.size() << '\n';
-                               output << constant.name << "_bytes:\n";
+                                      << data << ", " << bytes.size() << '\n';
+                               output << data << ":\n";
                                for (const unsigned char byte : bytes)
                                    output << "    db 0x" << std::hex
                                           << static_cast<unsigned>(byte)

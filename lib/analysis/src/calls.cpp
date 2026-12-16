@@ -15,14 +15,15 @@ struct CallCollector {
 
     void call(const CallOp& operation) const {
         add(operation.function);
-        if (!operation.virtualSlot) return;
-        const auto& receiver = operation.arguments.front()->type;
+        const auto* target = std::get_if<CallOp::Virtual>(&operation.dispatch);
+        if (!target) return;
+        const auto& receiver = target->receiver().type;
         for (const auto& [name, type] : classes) {
             auto* ancestor = type;
             while (ancestor->type != receiver && ancestor->parent)
                 ancestor = classes.at(*ancestor->parent);
             if (ancestor->type == receiver)
-                add(type->methods.at(*operation.virtualSlot)->name);
+                add(type->methods.at(target->slot())->name);
         }
     }
 
@@ -30,7 +31,7 @@ struct CallCollector {
         if (const auto* function = std::get_if<CallOp>(&operation.data))
             call(*function);
         if (const auto* object = std::get_if<ObjectOp>(&operation.data))
-            call(object->constructor);
+            add(object->constructor);
         forEachOperand(operation, [&](const Op& operand) { (*this)(operand); });
     }
     void operator()(const OpPtr& operation) const { (*this)(*operation); }
