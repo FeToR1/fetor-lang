@@ -52,4 +52,4 @@ target_include_directories(
     PUBLIC "${FETOR_PUBLIC_INCLUDE_DIR}"
     PRIVATE "${FETOR_GEN_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
-target_link_libraries(fetor_frontend PRIVATE antlr4_static)
+target_link_libraries(fetor_frontend PUBLIC fetor_types PRIVATE antlr4_static)

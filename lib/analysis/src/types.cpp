@@ -372,8 +372,7 @@ class TypeChecker : public Visitor {
                 return Value{};
             }
         }
-        auto element = *type;
-        element.arrayRanks.clear();
+        const auto element = type->baseType();
         if (!element.isBuiltinScalar()) {
             error(expression, "'" + function.name +
                                   "' requires a built-in scalar type or an "

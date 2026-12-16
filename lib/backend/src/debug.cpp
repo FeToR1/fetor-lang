@@ -48,11 +48,9 @@ class Writer {
         word(value.location.column);
     }
     void type(const Type& value) {
-        auto scalar = value;
-        scalar.arrayRanks.clear();
-        text(scalar.toString());
-        word(value.arrayRanks.size());
-        for (const auto rank : value.arrayRanks) word(rank);
+        text(value.baseType().toString());
+        word(value.arrayRanks().size());
+        for (const auto rank : value.arrayRanks()) word(rank);
     }
     void variable(const VariableDebugInfo& value) {
         word(value.id);

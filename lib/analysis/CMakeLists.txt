@@ -3,3 +3,4 @@ add_library(
                           src/ops.cpp src/types.cpp
 )
 target_include_directories(fetor_analysis PUBLIC "${FETOR_PUBLIC_INCLUDE_DIR}")
+target_link_libraries(fetor_analysis PUBLIC fetor_types)

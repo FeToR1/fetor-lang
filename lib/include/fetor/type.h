@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <stdexcept>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -60,7 +59,13 @@ class Type {
             throw std::invalid_argument("A custom type needs a name");
     }
 
-    std::vector<std::size_t> arrayRanks;  // int()(,) has ranks {1, 2}.
+    // Ranks are ordered from the innermost layer to the outermost layer.
+    const std::vector<std::size_t>& arrayRanks() const { return arrayRanks_; }
+    Type withOuterArrays(const std::vector<std::size_t>& ranks) const;
+    Type baseType() const {
+        return customName() ? Type{*customName(), arguments_}
+                            : Type{std::get<TypeKind>(base_)};
+    }
 
     const std::string* customName() const {
         return std::get_if<std::string>(&base_);
@@ -68,7 +73,7 @@ class Type {
     const std::vector<Type>& arguments() const { return arguments_; }
     bool isObject() const { return !isArray() && customName(); }
     bool isVoid() const { return isScalar(TypeKind::Void); }
-    bool isArray() const { return !arrayRanks.empty(); }
+    bool isArray() const { return !arrayRanks_.empty(); }
     bool isBuiltinScalar() const {
         const auto* builtin = std::get_if<TypeKind>(&base_);
         return !isArray() && builtin && *builtin != TypeKind::Undefined &&
@@ -95,41 +100,17 @@ class Type {
     bool isSignedInteger() const {
         return isScalar(TypeKind::Int) || isScalar(TypeKind::Long);
     }
-    // Only for array types: the outermost rank and the type after indexing it.
-    std::size_t outerRank() const { return arrayRanks.back(); }
-    Type elementType() const {
-        auto result = *this;
-        result.arrayRanks.pop_back();
-        return result;
-    }
-    bool operator==(const Type& other) const {
-        return base_ == other.base_ && arguments_ == other.arguments_ &&
-               arrayRanks == other.arrayRanks;
-    }
+    std::size_t outerRank() const;
+    Type elementType() const;
+    bool operator==(const Type& other) const;
     bool operator!=(const Type& other) const { return !(*this == other); }
-    bool operator<(const Type& other) const {
-        return std::tie(base_, arguments_, arrayRanks) <
-               std::tie(other.base_, other.arguments_, other.arrayRanks);
-    }
-    std::string toString() const {
-        const auto* name = std::get_if<std::string>(&base_);
-        std::string result = name ? *name : spelling(std::get<TypeKind>(base_));
-        if (!arguments_.empty()) {
-            result += '{';
-            for (std::size_t i = 0; i < arguments_.size(); ++i) {
-                if (i) result += ", ";
-                result += arguments_[i].toString();
-            }
-            result += '}';
-        }
-        for (const auto rank : arrayRanks)
-            result += '(' + std::string(rank - 1, ',') + ')';
-        return result;
-    }
+    bool operator<(const Type& other) const;
+    std::string toString() const;
 
    private:
     std::variant<TypeKind, std::string> base_ = TypeKind::Undefined;
     std::vector<Type> arguments_;
+    std::vector<std::size_t> arrayRanks_;
 };
 
 inline Type promotedInteger(const Type& type) {

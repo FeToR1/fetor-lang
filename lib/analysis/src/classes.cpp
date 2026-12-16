@@ -181,9 +181,7 @@ Type Classes::substitute(const Type& type, const Type& owner) const {
             arguments.push_back(substitute(argument, owner));
         result = Type{*type.customName(), std::move(arguments)};
     }
-    result.arrayRanks.insert(result.arrayRanks.end(), type.arrayRanks.begin(),
-                             type.arrayRanks.end());
-    return result;
+    return result.withOuterArrays(type.arrayRanks());
 }
 
 const Function* Classes::addFunction(const Definition& definition,

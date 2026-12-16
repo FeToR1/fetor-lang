@@ -551,8 +551,13 @@ class Lowerer {
                                    elementAddress(index, operation.location));
     }
     void requireValue(const Type& type, SourceLocation location) const {
-        auto element = type;
-        while (element.isArray()) element = element.elementType();
+        for (const auto rank : type.arrayRanks())
+            if (rank > vm::maxArrayRank)
+                fail(location, "Array rank exceeds the VM limit of " +
+                                   std::to_string(vm::maxArrayRank));
+        for (const auto& argument : type.arguments())
+            requireValue(argument, location);
+        const auto element = type.baseType();
         if (!element.isBuiltinScalar() && !element.isObject())
             fail(location, "This type is not yet supported by code generation");
     }

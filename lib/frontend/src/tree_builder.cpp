@@ -146,8 +146,8 @@ Type buildType(Parser::TypeRefContext* context) {
             ? Type{typeKindOf(context->getStart())}
             : buildNamedType(static_cast<Parser::CustomTypeRefContext*>(context)
                                  ->namedType());
-    result.arrayRanks.assign(ranks.rbegin(), ranks.rend());
-    return result;
+    std::reverse(ranks.begin(), ranks.end());
+    return result.withOuterArrays(ranks);
 }
 
 ExprPtr buildExpression(Context* context);

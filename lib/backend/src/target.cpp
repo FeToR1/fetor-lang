@@ -59,16 +59,16 @@ vm::IntegerFormat integerFormat(const Type& type) {
     throw std::logic_error("Expected an integer narrower than 64 bits");
 }
 
-std::uint64_t typeDescriptor(Type type) {
+std::uint64_t typeDescriptor(const Type& type) {
     // External ABI: the low byte identifies the scalar, higher bits count
     // array layers. Each array's rank is stored in its runtime header.
-    const std::uint64_t depth = type.arrayRanks.size();
-    type.arrayRanks.clear();
+    const std::uint64_t depth = type.arrayRanks().size();
+    const auto scalar = type.baseType();
     std::uint64_t code = 1;
     for (const auto kind :
          {TypeKind::Long, TypeKind::ULong, TypeKind::Bool, TypeKind::Char,
           TypeKind::String, TypeKind::Int, TypeKind::UInt, TypeKind::Byte}) {
-        if (type.isScalar(kind)) return (depth << 8) | code;
+        if (scalar.isScalar(kind)) return (depth << 8) | code;
         ++code;
     }
     throw std::logic_error("Expected a built-in external type argument");

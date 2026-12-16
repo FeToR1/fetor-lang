@@ -12,7 +12,7 @@ namespace fetor::backend {
 vm::ConstantValue literalValue(const Op& operation, const std::string& source);
 std::optional<bool> booleanLiteral(const Op& operation);
 vm::IntegerFormat integerFormat(const Type& type);
-std::uint64_t typeDescriptor(Type type);
+std::uint64_t typeDescriptor(const Type& type);
 vm::Comparison comparison(BinaryOperator operation, const Type& type);
 vm::Arithmetic arithmetic(BinaryOperator operation, const Type& type);
 

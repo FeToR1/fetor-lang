@@ -207,6 +207,26 @@ void checkClassMetadata() {
         "Metadata must round-trip the concrete class and its inherited fields");
 }
 
+void checkArrayRankLimit() {
+    const auto accepted = analyzeFiles({"tests/fixtures/array_rank_limit.fed"});
+    const auto program = compile(accepted, true);
+    const auto payload = assembleMetadata(program, listing(program));
+    const auto info = DebugInfo::decode(payload.bytes);
+    require(info.functions.front().locals.front().type.ranks ==
+                std::vector<std::uint32_t>{maxArrayRank},
+            "Maximum array rank must round-trip through debug metadata");
+
+    const auto oversized =
+        analyzeFiles({"tests/fixtures/array_rank_overflow.fed"});
+    const auto generated = fetor::generate(oversized, true);
+    const auto* errors =
+        std::get_if<std::vector<fetor::AnalysisError>>(&generated);
+    require(errors && !errors->empty() &&
+                errors->front().message.find("Array rank exceeds") !=
+                    std::string::npos,
+            "Generation must diagnose ranks the VM cannot represent");
+}
+
 }  // namespace
 
 int main() {
@@ -214,6 +234,7 @@ int main() {
         checkMetadata(false);
         checkMetadata(true);
         checkClassMetadata();
+        checkArrayRankLimit();
         checkContainer();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
