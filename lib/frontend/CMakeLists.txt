@@ -43,13 +43,25 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(antlr4)
 
-add_library(
-    fetor_frontend STATIC ${FETOR_GEN_SOURCES} src/parse.cpp
-                          src/tree_builder.cpp
+set_source_files_properties(
+    src/parse.cpp src/tree_builder.cpp PROPERTIES COMPILE_OPTIONS "${FETOR_WARNING_FLAGS}"
 )
-target_include_directories(
-    fetor_frontend
-    PUBLIC "${FETOR_PUBLIC_INCLUDE_DIR}"
-    PRIVATE "${FETOR_GEN_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src"
-)
-target_link_libraries(fetor_frontend PUBLIC fetor_types PRIVATE antlr4_static)
+
+function(add_fetor_frontend target)
+    add_library(${target} STATIC ${FETOR_GEN_SOURCES} src/parse.cpp src/tree_builder.cpp)
+    target_include_directories(
+        ${target}
+        PUBLIC "${FETOR_PUBLIC_INCLUDE_DIR}"
+        PRIVATE "${FETOR_GEN_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    )
+    target_link_libraries(${target} PUBLIC fetor_types PRIVATE antlr4_static)
+    target_include_directories(
+        ${target} SYSTEM PRIVATE "$<TARGET_PROPERTY:antlr4_static,INTERFACE_INCLUDE_DIRECTORIES>"
+    )
+endfunction()
+
+add_fetor_frontend(fetor_frontend)
+if(FETOR_LIBFUZZER)
+    add_fetor_frontend(fetor_frontend_fuzz)
+    target_compile_options(fetor_frontend_fuzz PRIVATE -fsanitize=fuzzer-no-link)
+endif()

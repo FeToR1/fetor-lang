@@ -195,11 +195,26 @@ declare function print{T}(value as T, newline as bool = true) as int lib "libfed
 
 Команда `make test` собирает проект и запускает тесты CTest. Для уже собранного проекта можно запустить `ctest --test-dir build --output-on-failure`.
 
+Для отдельной сборки с ASan и UBSan на Linux используйте
+`make test BUILD_DIR=build/sanitize BUILD_CONFIG=Debug CMAKE_ARGS="-DFETOR_SANITIZERS=ON"`.
+
+Для фаззинга по покрытию после `make gen` соберите цель `fuzz_parser` с Clang.
+Каталог корпуса можно заполнить копиями файлов `examples/*.fed`.
+
+```sh
+cmake -S . -B build/fuzz -DCMAKE_CXX_COMPILER=clang++ -DFETOR_LIBFUZZER=ON -DFETOR_SANITIZERS=ON
+cmake --build build/fuzz --target fuzz_parser --parallel
+mkdir -p build/fuzz/corpus
+cp examples/*.fed build/fuzz/corpus/
+build/fuzz/tests/fuzz_parser -max_len=4096 -max_total_time=60 build/fuzz/corpus
+```
+
 | Проверка | Инварианты |
 | --- | --- |
 | `compiler` | Компиляция общих примеров, диагностика типов, областей и путей, многомодульный REPL, вместимость банков и сохранение IR при оптимизации. |
 | `debug_section` | Разрешение `db/dd` и меток, соответствие PC и привязок отладочному IR, чтение реального формата Portable и отказ на повреждённых таблицах. |
 | `inspector`, `source_inspector` | Локальный MI-процесс проверяет поток ответов, ошибки транспорта, точки, шаги, значения, стек и ответы для редактора. Эти тесты не требуют сервера. |
+| `parser_fuzz` | Детерминированные мутации исходников и проверка контракта результата парсинга. |
 
 `examples/repl.fed`, `examples/fibonacci.fed` и `vm/io.fed` составляют REPL. [repl.txt](examples/repl.txt) задаёт результаты 55, 25, 75. [input.fed](examples/debug/input.fed) и [input.txt](examples/debug/input.txt) проверяют отдельную программу с вводом. Примеры с `input` или `print` компилируются вместе с `vm/io.fed`. Остальные `examples/` показывают семантику языка, `examples/debug/` содержат независимые точки входа для проверок отладки, `vm/examples/` — ручной ASM для адресации, арифметики, переходов и вызовов.
 

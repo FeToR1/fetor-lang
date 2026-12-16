@@ -4,3 +4,4 @@ add_library(
 )
 target_include_directories(fetor_backend PUBLIC "${FETOR_PUBLIC_INCLUDE_DIR}")
 target_link_libraries(fetor_backend PUBLIC fetor_types)
+fetor_warnings(fetor_backend)

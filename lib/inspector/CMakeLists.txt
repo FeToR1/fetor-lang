@@ -15,3 +15,4 @@ target_include_directories(
     PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src"
     PRIVATE "${FETOR_PUBLIC_INCLUDE_DIR}"
 )
+fetor_warnings(fetor_inspector)
